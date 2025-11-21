@@ -3,11 +3,16 @@
 import "dotenv/config";
 import { defineConfig, env } from "prisma/config";
 
+const POSTGRES_USER = env("POSTGRES_USER");
+const POSTGRES_PASSWORD = env("POSTGRES_PASSWORD");
+const POSTGRES_DB = env("POSTGRES_DB");
+const DATABASE_URL = `postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5432/${POSTGRES_DB}`;
+
 export default defineConfig({
   migrations: {
     path: "prisma/migrations",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    url: DATABASE_URL,
   },
 });
