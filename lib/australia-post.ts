@@ -41,7 +41,7 @@ class AustraliaPostService {
     this.bearerToken = token;
   }
 
-  async searchPostcode(params: SearchPostcodeParams, requestId?: string): Promise<AustraliaPostResponse> {
+  async searchPostcode(params: SearchPostcodeParams, traceId?: string, correlationId?: string): Promise<AustraliaPostResponse> {
     const startTime = Date.now();
     const url = new URL(this.baseUrl);
     url.searchParams.append('q', params.q);
@@ -54,8 +54,7 @@ class AustraliaPostService {
       logger.info('Calling Australia Post API', {
         url: url.toString(),
         params,
-        requestId,
-      }, 'AustraliaPostService');
+      }, 'AustraliaPostService', traceId, correlationId);
 
       const response = await fetch(url.toString(), {
         method: 'GET',
@@ -76,7 +75,7 @@ class AustraliaPostService {
           error: errorText,
           url: url.toString(),
           duration,
-        }, 'AustraliaPostService');
+        }, 'AustraliaPostService', traceId, correlationId);
 
         await logger.logApiCall({
           timestamp: new Date().toISOString(),
@@ -85,7 +84,8 @@ class AustraliaPostService {
           statusCode: response.status,
           duration,
           externalApi: 'australia-post',
-          requestId,
+          traceId,
+          correlationId,
           error: errorText,
         });
 
@@ -101,7 +101,8 @@ class AustraliaPostService {
         statusCode: response.status,
         duration,
         externalApi: 'australia-post',
-        requestId,
+        traceId,
+        correlationId,
         metadata: {
           resultsCount: data.localities?.locality?.length || 0,
         },
@@ -110,14 +111,13 @@ class AustraliaPostService {
       logger.info('Australia Post API request successful', {
         resultsCount: data.localities?.locality?.length || 0,
         duration,
-        requestId,
-      }, 'AustraliaPostService');
+      }, 'AustraliaPostService', traceId, correlationId);
 
       return data;
     } catch (error: any) {
       const duration = Date.now() - startTime;
 
-      await logger.error('Australia Post API request error', error, 'AustraliaPostService');
+      await logger.error('Australia Post API request error', error, 'AustraliaPostService', traceId, correlationId);
 
       await logger.logApiCall({
         timestamp: new Date().toISOString(),
@@ -125,7 +125,8 @@ class AustraliaPostService {
         path: url.pathname,
         duration,
         externalApi: 'australia-post',
-        requestId,
+        traceId,
+        correlationId,
         error: error.message,
       });
 

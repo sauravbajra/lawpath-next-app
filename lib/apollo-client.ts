@@ -1,4 +1,5 @@
 import { ApolloClient, InMemoryCache, HttpLink, ApolloLink } from '@apollo/client';
+import { CorrelationManager } from './correlation';
 
 // Create HTTP link
 const httpLink = new HttpLink({
@@ -6,18 +7,18 @@ const httpLink = new HttpLink({
   fetchOptions: {
     cache: 'no-store', // Recommended for Next.js App Router
   },
+  credentials: 'same-origin', // Include cookies in requests
 });
 
-// Create auth middleware link
-const authLink = new ApolloLink((operation, forward) => {
-  // Get token from localStorage (client-side only)
-  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+// Create correlation ID middleware link
+const correlationLink = new ApolloLink((operation, forward) => {
+  const correlationId = CorrelationManager.getOrCreate();
 
-  // Add authorization header to the request
+  // Add correlation ID header to the request
   operation.setContext(({ headers = {} }) => ({
     headers: {
       ...headers,
-      authorization: token ? `Bearer ${token}` : '',
+      'x-correlation-id': correlationId,
     },
   }));
 
@@ -26,7 +27,7 @@ const authLink = new ApolloLink((operation, forward) => {
 
 // Create Apollo Client instance
 export const apolloClient = new ApolloClient({
-  link: ApolloLink.from([authLink, httpLink]),
+  link: ApolloLink.from([correlationLink, httpLink]),
   cache: new InMemoryCache(),
   defaultOptions: {
     watchQuery: {
@@ -40,19 +41,22 @@ export const apolloClient = new ApolloClient({
 });
 
 // Helper function to create a new client instance (useful for SSR)
-export function createApolloClient(token?: string) {
+export function createApolloClient() {
   const httpLink = new HttpLink({
     uri: process.env.NEXT_PUBLIC_API_URL ? `${process.env.NEXT_PUBLIC_API_URL}/api/graphql` : '/api/graphql',
     fetchOptions: {
       cache: 'no-store',
     },
+    credentials: 'same-origin', // Include cookies in requests
   });
 
-  const authLink = new ApolloLink((operation, forward) => {
+  const correlationLink = new ApolloLink((operation, forward) => {
+    const correlationId = CorrelationManager.getOrCreate();
+
     operation.setContext(({ headers = {} }) => ({
       headers: {
         ...headers,
-        authorization: token ? `Bearer ${token}` : '',
+        'x-correlation-id': correlationId,
       },
     }));
 
@@ -60,7 +64,7 @@ export function createApolloClient(token?: string) {
   });
 
   return new ApolloClient({
-    link: ApolloLink.from([authLink, httpLink]),
+    link: ApolloLink.from([correlationLink, httpLink]),
     cache: new InMemoryCache(),
     defaultOptions: {
       watchQuery: {

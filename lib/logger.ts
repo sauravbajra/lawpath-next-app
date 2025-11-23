@@ -10,6 +10,8 @@ export interface LogEntry {
   metadata?: Record<string, any>;
   userId?: string;
   requestId?: string;
+  traceId?: string;
+  correlationId?: string;
 }
 
 export interface AuthLogEntry {
@@ -21,6 +23,8 @@ export interface AuthLogEntry {
   metadata?: Record<string, any>;
   ip?: string;
   userAgent?: string;
+  traceId?: string;
+  correlationId?: string;
 }
 
 export interface ApiCallLog {
@@ -34,6 +38,8 @@ export interface ApiCallLog {
   requestId?: string;
   error?: string;
   metadata?: Record<string, any>;
+  traceId?: string;
+  correlationId?: string;
 }
 
 export interface ErrorLog {
@@ -45,10 +51,17 @@ export interface ErrorLog {
   requestId?: string;
   context?: string;
   metadata?: Record<string, any>;
+  traceId?: string;
+  correlationId?: string;
 }
 
 class Logger {
   private async indexDocument(index: string, document: any) {
+    // Skip Elasticsearch indexing if disabled
+    if (process.env.DISABLE_ELASTICSEARCH_LOGGING === 'true') {
+      return;
+    }
+
     try {
       await elasticClient.index({
         index,
@@ -71,36 +84,42 @@ class Logger {
       metadata: entry.metadata,
       userId: entry.userId,
       requestId: entry.requestId,
+      traceId: entry.traceId,
+      correlationId: entry.correlationId,
     };
 
     await this.indexDocument(INDICES.LOGS, logDocument);
 
     if (process.env.NODE_ENV === 'development') {
-      console.log(`[${entry.level.toUpperCase()}] ${entry.message}`, entry.metadata || '');
+      console.log(`[${entry.level.toUpperCase()}] [trace:${entry.traceId || 'no-trace'}] [corr:${entry.correlationId || 'no-corr'}] ${entry.message}`, entry.metadata || '');
     }
   }
 
-  async info(message: string, metadata?: Record<string, any>, context?: string) {
+  async info(message: string, metadata?: Record<string, any>, context?: string, traceId?: string, correlationId?: string) {
     await this.log({
       timestamp: new Date().toISOString(),
       level: 'info',
       message,
       context,
       metadata,
+      traceId,
+      correlationId,
     });
   }
 
-  async warn(message: string, metadata?: Record<string, any>, context?: string) {
+  async warn(message: string, metadata?: Record<string, any>, context?: string, traceId?: string, correlationId?: string) {
     await this.log({
       timestamp: new Date().toISOString(),
       level: 'warn',
       message,
       context,
       metadata,
+      traceId,
+      correlationId,
     });
   }
 
-  async error(message: string, error?: Error | any, context?: string) {
+  async error(message: string, error?: Error | any, context?: string, traceId?: string, correlationId?: string) {
     const errorLog: ErrorLog = {
       timestamp: new Date().toISOString(),
       message,
@@ -108,16 +127,18 @@ class Logger {
       code: error?.code,
       context,
       metadata: error,
+      traceId,
+      correlationId,
     };
 
     await this.indexDocument(INDICES.ERRORS, errorLog);
 
     if (process.env.NODE_ENV === 'development') {
-      console.error(`[ERROR] ${message}`, error);
+      console.error(`[ERROR] [trace:${traceId || 'no-trace'}] [corr:${correlationId || 'no-corr'}] ${message}`, error);
     }
   }
 
-  async debug(message: string, metadata?: Record<string, any>, context?: string) {
+  async debug(message: string, metadata?: Record<string, any>, context?: string, traceId?: string, correlationId?: string) {
     if (process.env.NODE_ENV === 'development') {
       await this.log({
         timestamp: new Date().toISOString(),
@@ -125,6 +146,8 @@ class Logger {
         message,
         context,
         metadata,
+        traceId,
+        correlationId,
       });
     }
   }
@@ -139,12 +162,14 @@ class Logger {
       metadata: entry.metadata,
       ip: entry.ip,
       userAgent: entry.userAgent,
+      traceId: entry.traceId,
+      correlationId: entry.correlationId,
     };
 
     await this.indexDocument(INDICES.AUTH, authDocument);
 
     if (process.env.NODE_ENV === 'development') {
-      console.log(`[AUTH] ${entry.event} - ${entry.success ? 'SUCCESS' : 'FAILED'}`, entry.email || entry.userId);
+      console.log(`[AUTH] [trace:${entry.traceId || 'no-trace'}] [corr:${entry.correlationId || 'no-corr'}] ${entry.event} - ${entry.success ? 'SUCCESS' : 'FAILED'}`, entry.email || entry.userId);
     }
   }
 
@@ -160,12 +185,14 @@ class Logger {
       requestId: entry.requestId,
       error: entry.error,
       metadata: entry.metadata,
+      traceId: entry.traceId,
+      correlationId: entry.correlationId,
     };
 
     await this.indexDocument(INDICES.API_CALLS, apiCallDocument);
 
     if (process.env.NODE_ENV === 'development') {
-      console.log(`[API] ${entry.method} ${entry.path} - ${entry.statusCode || 'pending'} (${entry.duration}ms)`);
+      console.log(`[API] [trace:${entry.traceId || 'no-trace'}] [corr:${entry.correlationId || 'no-corr'}] ${entry.method} ${entry.path} - ${entry.statusCode || 'pending'} (${entry.duration}ms)`);
     }
   }
 }
