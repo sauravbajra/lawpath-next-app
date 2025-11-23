@@ -67,10 +67,10 @@ lawpath-next-app/
 npm install
 ```
 
-### 2. Start PostgreSQL Database
+### 2. Start PostgreSQL
 
 ```bash
-docker compose up -d
+docker compose up -d postgres
 ```
 
 ### 3. Initialize Database Schema
@@ -250,7 +250,17 @@ All requests, authentication events, external API calls, and errors are logged t
 - **API Calls**: External API requests (Australia Post), duration, errors
 - **Error Logs**: Stack traces, error codes, context
 
-View logs in Kibana or query Elasticsearch directly.
+### Viewing Logs
+
+The application includes a built-in logs viewer at `/logs`:
+
+1. **Access**: Login to the application and click "View Logs" button
+2. **Filter by Type**: Switch between logs, auth events, API calls, and errors
+3. **Search**: Search across log messages, emails, paths, and other fields
+4. **Real-time**: Refresh to see the latest logs
+5. **Details**: Expand individual logs to see additional metadata
+
+The logs viewer queries Elasticsearch directly and provides a clean, filterable interface without requiring Kibana.
 
 ## Development Scripts
 
@@ -287,9 +297,9 @@ npm run elasticsearch:init   # Initialize Elasticsearch indices
 ## UI Features
 
 - **Login/Register Forms**: Clean, responsive authentication UI
-- **Postcode Search**: Search by postcode or location name
-- **State Filtering**: Filter results by Australian state
-- **Results Display**: Show all localities with coordinates
+- **Address Verification**: Verify postcode, suburb, and state against Australia Post API
+- **Google Maps Integration**: Display verified locations on an embedded map
+- **Logs Viewer**: Built-in interface to view and search Elasticsearch logs
 - **Responsive Design**: Mobile-friendly Tailwind CSS styling
 
 ## Production Checklist
