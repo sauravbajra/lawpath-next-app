@@ -1,19 +1,33 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useLazyQuery } from '@apollo/client/react';
-import { SEARCH_POSTCODE_QUERY, VERIFY_ADDRESS_QUERY } from '@/graphql/queries';
+import { useForm, Controller } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { VERIFY_ADDRESS_QUERY } from '@/graphql/queries';
+import { verifyAddressSchema, VerifyAddressInput } from '@/lib/validations';
+import { LocationMap } from '@/components/LocationMap';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { logoutAction, isSuperAdmin } from '@/app/actions/auth';
 
-interface User {
-  id: string;
-  email: string;
-  firstName?: string;
-  lastName?: string;
+const FORM_STORAGE_KEY = 'address-verification-form';
+
+interface FormState {
+  postcode: string;
+  suburb: string;
+  state: string;
 }
 
-interface Locality {
+interface MatchedLocality {
+  id: string;
   category: string;
-  id: number;
   latitude: number;
   location: string;
   longitude: number;
@@ -21,464 +35,374 @@ interface Locality {
   state: string;
 }
 
+interface VerifyAddressData {
+  verifyAddress: {
+    isValid: boolean;
+    message: string;
+    matchedLocality: MatchedLocality | null;
+  };
+}
+
 export default function Home() {
-  const [isLogin, setIsLogin] = useState(true);
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [error, setError] = useState('');
+  const router = useRouter();
+  const [isSuperAdminUser, setIsSuperAdminUser] = useState(false);
+  const [showResults, setShowResults] = useState(false);
 
-  // Auth form state
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors },
+    reset,
+    setValue,
+  } = useForm<VerifyAddressInput>({
+    resolver: zodResolver(verifyAddressSchema),
+    mode: 'onBlur',
+    defaultValues: {
+      postcode: '',
+      suburb: '',
+      state: undefined,
+    },
+  });
 
-  // Search state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchState, setSearchState] = useState('');
-
-  // Verification form state
-  const [verifyPostcode, setVerifyPostcode] = useState('');
-  const [verifySuburb, setVerifySuburb] = useState('');
-  const [verifyState, setVerifyState] = useState('');
-
-  // Loading states for auth
-  const [authLoading, setAuthLoading] = useState(false);
-
-  // Apollo queries
-  const [searchPostcode, { data: searchData, loading: searchLoading, error: searchError }] = useLazyQuery(SEARCH_POSTCODE_QUERY);
-  const [verifyAddress, { data: verifyData, loading: verifyLoading, error: verifyError }] = useLazyQuery(VERIFY_ADDRESS_QUERY);
-
-  // Load token from localStorage on mount
+  // Check if user is super admin
   useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    if (storedToken) {
-      setToken(storedToken);
-      // Optionally fetch user data here with ME_QUERY
-    }
+    const checkSuperAdmin = async () => {
+      const isSuper = await isSuperAdmin();
+      setIsSuperAdminUser(isSuper);
+    };
+    checkSuperAdmin();
   }, []);
 
-  const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setAuthLoading(true);
-
-    try {
-      const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register';
-      const body = isLogin
-        ? { email, password }
-        : { email, password, firstName, lastName };
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Authentication failed');
+  // Load saved form state on mount
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const savedForm = localStorage.getItem(FORM_STORAGE_KEY);
+      if (savedForm) {
+        try {
+          const parsed: FormState = JSON.parse(savedForm);
+          if (parsed.postcode) setValue('postcode', parsed.postcode);
+          if (parsed.suburb) setValue('suburb', parsed.suburb);
+          if (parsed.state) setValue('state', parsed.state as any);
+        } catch (error) {
+          console.error('Failed to parse saved form state:', error);
+        }
       }
-
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('token', data.token);
-
-      // Clear form
-      setEmail('');
-      setPassword('');
-      setFirstName('');
-      setLastName('');
-    } catch (err: any) {
-      setError(err.message || 'Authentication failed');
-    } finally {
-      setAuthLoading(false);
     }
-  };
+  }, [setValue]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) {
-      setError('Please enter a search query');
-      return;
+  // Apollo queries
+  const [verifyAddress, { data: verifyData, loading: verifyLoading, error: verifyError }] = useLazyQuery<VerifyAddressData>(VERIFY_ADDRESS_QUERY);
+
+  const handleVerify = async (data: VerifyAddressInput) => {
+    // Save to localStorage
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(data));
     }
-
-    setError('');
-
-    try {
-      await searchPostcode({
-        variables: {
-          q: searchQuery,
-          state: searchState || undefined,
-        },
-      });
-    } catch (err: any) {
-      setError(err.message || 'Search failed');
-    }
-  };
-
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!verifyPostcode.trim() || !verifySuburb.trim() || !verifyState) {
-      setError('Please fill in all verification fields');
-      return;
-    }
-
-    setError('');
 
     try {
       await verifyAddress({
-        variables: {
-          postcode: verifyPostcode,
-          suburb: verifySuburb,
-          state: verifyState,
-        },
+        variables: data,
       });
+      setShowResults(true);
     } catch (err: any) {
-      setError(err.message || 'Verification failed');
+      console.error('Verification failed:', err);
+      setShowResults(true);
     }
   };
 
-  const handleLogout = () => {
-    setToken(null);
-    setUser(null);
-    setSearchQuery('');
-    setSearchState('');
-    setVerifyPostcode('');
-    setVerifySuburb('');
-    setVerifyState('');
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
+    await logoutAction();
+    // Clear saved form state on logout
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(FORM_STORAGE_KEY);
+    }
+    router.push('/login');
   };
 
-  const results = searchData?.searchPostcode?.localities || [];
+  const handleClearForm = () => {
+    reset();
+    setShowResults(false);
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(FORM_STORAGE_KEY);
+    }
+  };
+
   const verificationResult = verifyData?.verifyAddress;
 
-  if (token) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-12 px-4">
-        <div className="max-w-4xl mx-auto">
-          <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-            <div className="flex justify-between items-center mb-4">
+  return (
+    <div className="min-h-screen bg-background py-12 px-4">
+      <div className="max-w-4xl mx-auto">
+        <Card className="mb-6">
+          <CardHeader>
+            <div className="flex justify-between items-center">
               <div>
-                <h1 className="text-2xl font-bold text-gray-800">
-                  Welcome, {user?.firstName || user?.email || 'User'}
-                </h1>
-                <p className="text-gray-600">Australia Post API Integration</p>
+                <CardTitle className="text-2xl">Australia Post API Integration</CardTitle>
+                <CardDescription className="mt-1.5">Address Verification Service</CardDescription>
               </div>
-              <button
-                onClick={handleLogout}
-                className="px-4 py-2 bg-red-500 text-white rounded-md hover:bg-red-600 transition"
-              >
-                Logout
-              </button>
+              <div className="flex gap-3">
+                {isSuperAdminUser && (
+                  <Button asChild variant="outline">
+                    <a href="/logs">View Logs</a>
+                  </Button>
+                )}
+                <Button onClick={handleLogout} variant="default">
+                  Logout
+                </Button>
+              </div>
             </div>
+          </CardHeader>
+        </Card>
 
-            <form onSubmit={handleSearch} className="space-y-4">
+        {/* Address Verification Form */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              Address Verification
+            </CardTitle>
+            <CardDescription>
+              Enter an Australian address to verify its validity against Australia Post data
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleSubmit(handleVerify)} className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="md:col-span-2">
-                  <input
-                    type="text"
-                    placeholder="Search by postcode or location (e.g., 3004 or Melbourne)"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  />
-                </div>
-                <div>
-                  <select
-                    value={searchState}
-                    onChange={(e) => setSearchState(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  >
-                    <option value="">All States</option>
-                    <option value="VIC">VIC</option>
-                    <option value="NSW">NSW</option>
-                    <option value="QLD">QLD</option>
-                    <option value="SA">SA</option>
-                    <option value="WA">WA</option>
-                    <option value="TAS">TAS</option>
-                    <option value="NT">NT</option>
-                    <option value="ACT">ACT</option>
-                  </select>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={searchLoading}
-                className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition disabled:bg-blue-300"
-              >
-                {searchLoading ? 'Searching...' : 'Search'}
-              </button>
-            </form>
-
-            {(error || searchError) && (
-              <div className="mt-4 p-3 bg-red-100 text-red-700 rounded-md">
-                {error || searchError?.message}
-              </div>
-            )}
-          </div>
-
-          {/* Address Verification Form */}
-          <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-            <h2 className="text-xl font-bold text-gray-800 mb-4">Address Verification</h2>
-            <p className="text-sm text-gray-600 mb-4">
-              Verify if a postcode, suburb, and state combination is valid
-            </p>
-
-            <form onSubmit={handleVerify} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Postcode *
-                  </label>
-                  <input
+                <div className="space-y-2">
+                  <Label htmlFor="postcode" className="flex items-center gap-1">
+                    <svg className="h-4 w-4 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 20l4-16m2 16l4-16M6 9h14M4 15h14" />
+                    </svg>
+                    Postcode
+                    <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="postcode"
                     type="text"
                     placeholder="e.g., 3004"
-                    value={verifyPostcode}
-                    onChange={(e) => setVerifyPostcode(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                    required
+                    maxLength={4}
+                    className={errors.postcode ? 'border-destructive' : ''}
+                    {...register('postcode')}
                   />
+                  {errors.postcode && (
+                    <p className="text-sm text-destructive flex items-center gap-1">
+                      <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                      </svg>
+                      {errors.postcode.message}
+                    </p>
+                  )}
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Suburb *
-                  </label>
-                  <input
+                <div className="space-y-2">
+                  <Label htmlFor="suburb" className="flex items-center gap-1">
+                    <svg className="h-4 w-4 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                    </svg>
+                    Suburb
+                    <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="suburb"
                     type="text"
                     placeholder="e.g., Melbourne"
-                    value={verifySuburb}
-                    onChange={(e) => setVerifySuburb(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                    required
+                    className={errors.suburb ? 'border-destructive' : ''}
+                    {...register('suburb')}
                   />
+                  {errors.suburb && (
+                    <p className="text-sm text-destructive flex items-center gap-1">
+                      <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                      </svg>
+                      {errors.suburb.message}
+                    </p>
+                  )}
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    State *
-                  </label>
-                  <select
-                    value={verifyState}
-                    onChange={(e) => setVerifyState(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                    required
-                  >
-                    <option value="">Select State</option>
-                    <option value="VIC">VIC</option>
-                    <option value="NSW">NSW</option>
-                    <option value="QLD">QLD</option>
-                    <option value="SA">SA</option>
-                    <option value="WA">WA</option>
-                    <option value="TAS">TAS</option>
-                    <option value="NT">NT</option>
-                    <option value="ACT">ACT</option>
-                  </select>
+                <div className="space-y-2">
+                  <Label htmlFor="state" className="flex items-center gap-1">
+                    <svg className="h-4 w-4 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                    </svg>
+                    State
+                    <span className="text-destructive">*</span>
+                  </Label>
+                  <Controller
+                    name="state"
+                    control={control}
+                    render={({ field }) => (
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <SelectTrigger id="state" className={errors.state ? 'border-destructive' : ''}>
+                          <SelectValue placeholder="Select a state" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="NSW">NSW - New South Wales</SelectItem>
+                          <SelectItem value="VIC">VIC - Victoria</SelectItem>
+                          <SelectItem value="QLD">QLD - Queensland</SelectItem>
+                          <SelectItem value="SA">SA - South Australia</SelectItem>
+                          <SelectItem value="WA">WA - Western Australia</SelectItem>
+                          <SelectItem value="TAS">TAS - Tasmania</SelectItem>
+                          <SelectItem value="NT">NT - Northern Territory</SelectItem>
+                          <SelectItem value="ACT">ACT - Australian Capital Territory</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  />
+                  {errors.state && (
+                    <p className="text-sm text-destructive flex items-center gap-1">
+                      <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                      </svg>
+                      {errors.state.message}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={verifyLoading}
-                className="w-full px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 transition disabled:bg-green-300"
-              >
-                {verifyLoading ? 'Verifying...' : 'Verify Address'}
-              </button>
+              <div className="flex gap-3 justify-center">
+                <Button
+                  type="submit"
+                  disabled={verifyLoading}
+                  size="default"
+                >
+                  {verifyLoading ? (
+                    <>
+                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                      </svg>
+                      Verifying...
+                    </>
+                  ) : (
+                    <>
+                      <svg className="-ml-1 mr-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      Verify Address
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="default"
+                  onClick={handleClearForm}
+                  disabled={verifyLoading}
+                >
+                  <svg className="-ml-1 mr-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                  Clear
+                </Button>
+              </div>
             </form>
 
-            {verifyError && (
-              <div className="mt-4 p-3 bg-red-100 text-red-700 rounded-md">
-                {verifyError.message}
-              </div>
-            )}
-
-            {verificationResult && (
-              <div className={`mt-4 p-4 rounded-md ${
-                verificationResult.isValid
-                  ? 'bg-green-100 border border-green-300'
-                  : 'bg-yellow-100 border border-yellow-300'
-              }`}>
-                <div className="flex items-start">
-                  <div className={`flex-shrink-0 ${
-                    verificationResult.isValid ? 'text-green-600' : 'text-yellow-600'
-                  }`}>
-                    {verificationResult.isValid ? (
-                      <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 20 20">
-                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                      </svg>
-                    ) : (
-                      <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 20 20">
-                        <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                      </svg>
-                    )}
-                  </div>
-                  <div className="ml-3 flex-1">
-                    <h3 className={`text-sm font-medium ${
-                      verificationResult.isValid ? 'text-green-800' : 'text-yellow-800'
-                    }`}>
-                      {verificationResult.isValid ? 'Valid Address' : 'Invalid Address'}
-                    </h3>
-                    <p className={`mt-1 text-sm ${
-                      verificationResult.isValid ? 'text-green-700' : 'text-yellow-700'
-                    }`}>
-                      {verificationResult.message}
-                    </p>
-                    {verificationResult.matchedLocality && (
-                      <div className="mt-3 p-3 bg-white rounded border border-green-200">
-                        <p className="text-sm font-semibold text-gray-800">
-                          {verificationResult.matchedLocality.location}
-                        </p>
-                        <p className="text-sm text-gray-600">
-                          {verificationResult.matchedLocality.postcode}, {verificationResult.matchedLocality.state}
-                        </p>
-                        <p className="text-xs text-gray-500 mt-1">
-                          Category: {verificationResult.matchedLocality.category}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          Coordinates: {verificationResult.matchedLocality.latitude.toFixed(6)}, {verificationResult.matchedLocality.longitude.toFixed(6)}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+            {showResults && verifyError && (
+              <Alert variant="destructive" className="mt-6">
+                <div className="flex items-center gap-2">
+                  <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                  </svg>
+                  <AlertDescription className="font-medium">{verifyError.message}</AlertDescription>
                 </div>
-              </div>
+              </Alert>
             )}
-          </div>
 
-          {results.length > 0 && (
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h2 className="text-xl font-bold text-gray-800 mb-4">
-                Search Results ({results.length})
-              </h2>
-              <div className="space-y-3">
-                {results.map((locality: Locality) => (
-                  <div
-                    key={locality.id}
-                    className="p-4 border border-gray-200 rounded-md hover:bg-gray-50 transition"
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <h3 className="font-semibold text-lg text-gray-800">
-                          {locality.location}
-                        </h3>
-                        <p className="text-gray-600">
-                          Postcode: {locality.postcode} | State: {locality.state}
-                        </p>
-                        <p className="text-sm text-gray-500">
-                          Category: {locality.category}
-                        </p>
-                      </div>
-                      <div className="text-right text-sm text-gray-500">
-                        <div>Lat: {locality.latitude.toFixed(6)}</div>
-                        <div>Long: {locality.longitude.toFixed(6)}</div>
-                      </div>
+            {showResults && verificationResult && (
+              <>
+                <div className="my-6 border-t border-border"></div>
+
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2">
+                    <div className={`flex h-8 w-8 items-center justify-center rounded-full ${
+                      verificationResult.isValid
+                        ? 'bg-green-100 text-green-600'
+                        : 'bg-red-100 text-red-600'
+                    }`}>
+                      {verificationResult.isValid ? (
+                        <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                          <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                        </svg>
+                      ) : (
+                        <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
+                          <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                        </svg>
+                      )}
+                    </div>
+                    <div>
+                      <h3 className={`font-semibold ${
+                        verificationResult.isValid ? 'text-green-900' : 'text-red-900'
+                      }`}>
+                        {verificationResult.isValid ? 'Address Verified' : 'Verification Failed'}
+                      </h3>
+                      <p className="text-sm text-muted-foreground">
+                        {verificationResult.message}
+                      </p>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center px-4">
-      <div className="max-w-md w-full bg-white rounded-lg shadow-md p-8">
-        <h1 className="text-2xl font-bold text-center text-gray-800 mb-2">
-          {isLogin ? 'Login' : 'Create Account'}
-        </h1>
-        <p className="text-center text-sm text-gray-500 mb-6">
-          Using Apollo Client for GraphQL
-        </p>
+                  {verificationResult.matchedLocality && (
+                    <div className="space-y-4 mt-6">
+                      <Card className="border-green-200 bg-green-50/50">
+                        <CardHeader className="pb-3">
+                          <CardTitle className="text-base flex items-center gap-2">
+                            <svg className="h-5 w-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                            Matched Location Details
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                              <p className="text-xs text-muted-foreground mb-1">Suburb</p>
+                              <p className="font-semibold text-lg">
+                                {verificationResult.matchedLocality.location}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-muted-foreground mb-1">Postcode & State</p>
+                              <p className="font-semibold text-lg">
+                                {verificationResult.matchedLocality.postcode}, {verificationResult.matchedLocality.state}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-muted-foreground mb-1">Category</p>
+                              <Badge variant="secondary" className="mt-1">
+                                {verificationResult.matchedLocality.category}
+                              </Badge>
+                            </div>
+                            <div>
+                              <p className="text-xs text-muted-foreground mb-1">Coordinates</p>
+                              <p className="text-sm font-mono">
+                                {verificationResult.matchedLocality.latitude.toFixed(6)}, {verificationResult.matchedLocality.longitude.toFixed(6)}
+                              </p>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
 
-        <form onSubmit={handleAuth} className="space-y-4">
-          {!isLogin && (
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  First Name
-                </label>
-                <input
-                  type="text"
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Last Name
-                </label>
-                <input
-                  type="text"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Email
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Password
-            </label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
-          </div>
-
-          {error && (
-            <div className="p-3 bg-red-100 text-red-700 rounded-md text-sm">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={authLoading}
-            className="w-full px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition disabled:bg-blue-300"
-          >
-            {authLoading ? 'Loading...' : isLogin ? 'Login' : 'Register'}
-          </button>
-        </form>
-
-        <div className="mt-6 text-center">
-          <button
-            onClick={() => {
-              setIsLogin(!isLogin);
-              setError('');
-            }}
-            className="text-blue-600 hover:text-blue-800 text-sm"
-          >
-            {isLogin
-              ? "Don't have an account? Register"
-              : 'Already have an account? Login'}
-          </button>
-        </div>
+                      {/* Google Maps Display */}
+                      <Card>
+                        <CardContent className="p-0">
+                          <LocationMap
+                            latitude={verificationResult.matchedLocality.latitude}
+                            longitude={verificationResult.matchedLocality.longitude}
+                            locationName={verificationResult.matchedLocality.location}
+                            postcode={verificationResult.matchedLocality.postcode}
+                            state={verificationResult.matchedLocality.state}
+                          />
+                        </CardContent>
+                      </Card>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

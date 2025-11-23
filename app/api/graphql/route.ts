@@ -1,9 +1,19 @@
 import { createYoga } from 'graphql-yoga';
 import { createSchema } from 'graphql-yoga';
 import { typeDefs } from '@/graphql/schema';
-import { resolvers } from '@/graphql/resolvers';
+import { resolvers, GraphQLContext } from '@/graphql/resolvers';
 import { AuthUtils } from '@/lib/auth';
 import { logger } from '@/lib/logger';
+
+// Helper to parse cookies from request headers
+function getCookieValue(cookieHeader: string | null, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+
+  const cookies = cookieHeader.split(';').map(c => c.trim());
+  const cookie = cookies.find(c => c.startsWith(`${name}=`));
+
+  return cookie?.substring(name.length + 1);
+}
 
 const { handleRequest } = createYoga({
   schema: createSchema({
@@ -12,9 +22,12 @@ const { handleRequest } = createYoga({
   }),
   graphqlEndpoint: '/api/graphql',
   fetchAPI: { Response },
-  context: async ({ request }) => {
-    const authHeader = request.headers.get('authorization');
-    const token = AuthUtils.extractTokenFromHeader(authHeader);
+  context: async ({ request }): Promise<GraphQLContext> => {
+    // Read token from HTTP-only cookie
+    const cookieHeader = request.headers.get('cookie');
+    const token = getCookieValue(cookieHeader, 'auth-token');
+    const traceId = request.headers.get('x-trace-id') || undefined;
+    const correlationId = request.headers.get('x-correlation-id') || undefined;
 
     if (token) {
       const decoded = AuthUtils.verifyToken(token);
@@ -23,18 +36,22 @@ const { handleRequest } = createYoga({
         return {
           userId: decoded.userId,
           email: decoded.email,
+          role: decoded.role,
           req: request,
+          traceId,
+          correlationId,
         };
       }
     }
 
-    return { req: request };
+    return { req: request, traceId, correlationId };
   },
 });
 
 async function logRequest(request: Request) {
   const startTime = Date.now();
-  const requestId = crypto.randomUUID();
+  const traceId = request.headers.get('x-trace-id') || undefined;
+  const correlationId = request.headers.get('x-correlation-id') || undefined;
 
   try {
     const response = await handleRequest(request, {});
@@ -46,7 +63,8 @@ async function logRequest(request: Request) {
       path: '/api/graphql',
       statusCode: response.status,
       duration,
-      requestId,
+      traceId,
+      correlationId,
     });
 
     return response;
@@ -58,7 +76,8 @@ async function logRequest(request: Request) {
       method: request.method,
       path: '/api/graphql',
       duration,
-      requestId,
+      traceId,
+      correlationId,
       error: error.message,
     });
 
