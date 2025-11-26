@@ -7,11 +7,6 @@ export const typeDefs = `#graphql
     createdAt: String!
   }
 
-  type AuthPayload {
-    token: String!
-    user: User!
-  }
-
   type Locality {
     category: String!
     id: Int!
@@ -36,10 +31,5 @@ export const typeDefs = `#graphql
     me: User
     searchPostcode(q: String!, state: String): PostcodeSearchResult!
     verifyAddress(postcode: String!, suburb: String!, state: String!): AddressVerificationResult!
-  }
-
-  type Mutation {
-    register(email: String!, password: String!, firstName: String, lastName: String): AuthPayload!
-    login(email: String!, password: String!): AuthPayload!
   }
 `;

@@ -1,9 +1,11 @@
 import { createYoga } from 'graphql-yoga';
 import { createSchema } from 'graphql-yoga';
-import { typeDefs } from '@/graphql/schema';
-import { resolvers, GraphQLContext } from '@/graphql/resolvers';
-import { AuthUtils } from '@/lib/auth';
-import { logger } from '@/lib/logger';
+import { typeDefs } from '@/lib/graphql/schema';
+import { resolvers, GraphQLContext } from '@/lib/graphql/resolvers';
+import { AuthUtils } from '@/lib/services/auth';
+import { logger } from '@/lib/services/logger';
+import { getClientIp } from '@/lib/services/rate-limiter';
+import { COOKIE_CONFIG } from '@/lib/config';
 
 // Helper to parse cookies from request headers
 function getCookieValue(cookieHeader: string | null, name: string): string | undefined {
@@ -23,11 +25,11 @@ const { handleRequest } = createYoga({
   graphqlEndpoint: '/api/graphql',
   fetchAPI: { Response },
   context: async ({ request }): Promise<GraphQLContext> => {
-    // Read token from HTTP-only cookie
     const cookieHeader = request.headers.get('cookie');
-    const token = getCookieValue(cookieHeader, 'auth-token');
+    const token = getCookieValue(cookieHeader, COOKIE_CONFIG.name);
     const traceId = request.headers.get('x-trace-id') || undefined;
     const correlationId = request.headers.get('x-correlation-id') || undefined;
+    const clientIp = getClientIp(request);
 
     if (token) {
       const decoded = AuthUtils.verifyToken(token);
@@ -40,11 +42,12 @@ const { handleRequest } = createYoga({
           req: request,
           traceId,
           correlationId,
+          clientIp,
         };
       }
     }
 
-    return { req: request, traceId, correlationId };
+    return { req: request, traceId, correlationId, clientIp };
   },
 });
 

@@ -6,7 +6,6 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { loginAction } from '@/app/actions/auth';
 import { loginSchema, LoginInput } from '@/lib/validations';
-import { SubmitButton } from '@/components/SubmitButton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,7 +27,6 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (loginState?.success) {
-      // Cookie is automatically set by server action
       router.push('/');
     }
   }, [loginState, router]);

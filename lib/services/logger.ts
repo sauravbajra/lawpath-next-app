@@ -1,4 +1,4 @@
-import { elasticClient, INDICES } from './elasticsearch';
+import { elasticClient, INDICES } from '../db/elasticsearch';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 
@@ -57,10 +57,6 @@ export interface ErrorLog {
 
 class Logger {
   private async indexDocument(index: string, document: any) {
-    // Skip Elasticsearch indexing if disabled
-    if (process.env.DISABLE_ELASTICSEARCH_LOGGING === 'true') {
-      return;
-    }
 
     try {
       await elasticClient.index({

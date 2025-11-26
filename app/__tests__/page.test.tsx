@@ -2,10 +2,12 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Home from '../page';
 
-// Mock server actions
-jest.mock('@/app/actions/auth', () => ({
-  logoutAction: jest.fn(),
-  isSuperAdmin: jest.fn(() => Promise.resolve(false)),
+// Mock AuthContext
+const mockLogout = jest.fn();
+const mockUseAuth = jest.fn();
+
+jest.mock('@/app/_contexts/AuthContext', () => ({
+  useAuth: () => mockUseAuth(),
 }));
 
 // Mock localStorage
@@ -37,6 +39,15 @@ describe('Home (Address Verification) Page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorageMock.clear();
+
+    // Set default mock for useAuth
+    mockUseAuth.mockReturnValue({
+      user: { id: '1', email: 'test@example.com', firstName: 'Test', lastName: 'User', role: 'USER' },
+      isLoading: false,
+      isSuperAdmin: false,
+      logout: mockLogout,
+      refreshUser: jest.fn(),
+    });
 
     const { useRouter } = require('next/navigation');
     useRouter.mockReturnValue({
@@ -85,9 +96,6 @@ describe('Home (Address Verification) Page', () => {
   });
 
   it('should not show View Logs button for regular users', async () => {
-    const { isSuperAdmin } = require('@/app/actions/auth');
-    isSuperAdmin.mockResolvedValue(false);
-
     render(<Home />);
 
     await waitFor(() => {
@@ -98,8 +106,13 @@ describe('Home (Address Verification) Page', () => {
   });
 
   it('should show View Logs button for super admin', async () => {
-    const { isSuperAdmin } = require('@/app/actions/auth');
-    isSuperAdmin.mockResolvedValue(true);
+    mockUseAuth.mockReturnValue({
+      user: { id: '1', email: 'admin@example.com', firstName: 'Admin', lastName: 'User', role: 'SUPER_ADMIN' },
+      isLoading: false,
+      isSuperAdmin: true,
+      logout: mockLogout,
+      refreshUser: jest.fn(),
+    });
 
     render(<Home />);
 
@@ -229,7 +242,6 @@ describe('Home (Address Verification) Page', () => {
 
   it('should call logout action and clear localStorage on logout', async () => {
     const user = userEvent.setup();
-    const { logoutAction } = require('@/app/actions/auth');
 
     localStorageMock.setItem(
       'address-verification-form',
@@ -242,8 +254,8 @@ describe('Home (Address Verification) Page', () => {
     await user.click(logoutButton);
 
     await waitFor(() => {
-      expect(logoutAction).toHaveBeenCalled();
-      expect(mockRouterPush).toHaveBeenCalledWith('/login');
+      expect(mockLogout).toHaveBeenCalled();
+      expect(localStorageMock.getItem('address-verification-form')).toBeNull();
     });
   });
 

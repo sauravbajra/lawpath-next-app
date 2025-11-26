@@ -1,21 +1,20 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { useLazyQuery } from '@apollo/client/react';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { VERIFY_ADDRESS_QUERY } from '@/graphql/queries';
+import { VERIFY_ADDRESS_QUERY } from '@/lib/graphql/queries';
 import { verifyAddressSchema, VerifyAddressInput } from '@/lib/validations';
 import { LocationMap } from '@/components/LocationMap';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { logoutAction, isSuperAdmin } from '@/app/actions/auth';
+import { useAuth } from '@/app/_contexts/AuthContext';
 
 const FORM_STORAGE_KEY = 'address-verification-form';
 
@@ -44,8 +43,7 @@ interface VerifyAddressData {
 }
 
 export default function Home() {
-  const router = useRouter();
-  const [isSuperAdminUser, setIsSuperAdminUser] = useState(false);
+  const { isSuperAdmin: isSuperAdminUser, logout: handleLogout } = useAuth();
   const [showResults, setShowResults] = useState(false);
 
   const {
@@ -55,6 +53,7 @@ export default function Home() {
     formState: { errors },
     reset,
     setValue,
+    getValues,
   } = useForm<VerifyAddressInput>({
     resolver: zodResolver(verifyAddressSchema),
     mode: 'onBlur',
@@ -64,15 +63,6 @@ export default function Home() {
       state: undefined,
     },
   });
-
-  // Check if user is super admin
-  useEffect(() => {
-    const checkSuperAdmin = async () => {
-      const isSuper = await isSuperAdmin();
-      setIsSuperAdminUser(isSuper);
-    };
-    checkSuperAdmin();
-  }, []);
 
   // Load saved form state on mount
   useEffect(() => {
@@ -91,15 +81,20 @@ export default function Home() {
     }
   }, [setValue]);
 
+  // Save form state on blur
+  const saveFormState = () => {
+    const currentValues = getValues();
+    if (currentValues.postcode || currentValues.suburb || currentValues.state) {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(currentValues));
+      }
+    }
+  };
+
   // Apollo queries
   const [verifyAddress, { data: verifyData, loading: verifyLoading, error: verifyError }] = useLazyQuery<VerifyAddressData>(VERIFY_ADDRESS_QUERY);
 
   const handleVerify = async (data: VerifyAddressInput) => {
-    // Save to localStorage
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(data));
-    }
-
     try {
       await verifyAddress({
         variables: data,
@@ -111,13 +106,12 @@ export default function Home() {
     }
   };
 
-  const handleLogout = async () => {
-    await logoutAction();
+  const handleLogoutClick = async () => {
     // Clear saved form state on logout
     if (typeof window !== 'undefined') {
       localStorage.removeItem(FORM_STORAGE_KEY);
     }
-    router.push('/login');
+    await handleLogout();
   };
 
   const handleClearForm = () => {
@@ -146,7 +140,7 @@ export default function Home() {
                     <a href="/logs">View Logs</a>
                   </Button>
                 )}
-                <Button onClick={handleLogout} variant="default">
+                <Button onClick={handleLogoutClick} variant="default">
                   Logout
                 </Button>
               </div>
@@ -185,7 +179,9 @@ export default function Home() {
                     placeholder="e.g., 3004"
                     maxLength={4}
                     className={errors.postcode ? 'border-destructive' : ''}
-                    {...register('postcode')}
+                    {...register('postcode', {
+                      onBlur: saveFormState,
+                    })}
                   />
                   {errors.postcode && (
                     <p className="text-sm text-destructive flex items-center gap-1">
@@ -209,7 +205,9 @@ export default function Home() {
                     type="text"
                     placeholder="e.g., Melbourne"
                     className={errors.suburb ? 'border-destructive' : ''}
-                    {...register('suburb')}
+                    {...register('suburb', {
+                      onBlur: saveFormState,
+                    })}
                   />
                   {errors.suburb && (
                     <p className="text-sm text-destructive flex items-center gap-1">
@@ -232,7 +230,14 @@ export default function Home() {
                     name="state"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select
+                        value={field.value}
+                        onValueChange={(value) => {
+                          field.onChange(value);
+                          // Save after state selection (select auto-closes, so save immediately)
+                          setTimeout(saveFormState, 0);
+                        }}
+                      >
                         <SelectTrigger id="state" className={errors.state ? 'border-destructive' : ''}>
                           <SelectValue placeholder="Select a state" />
                         </SelectTrigger>

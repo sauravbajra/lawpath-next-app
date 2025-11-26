@@ -1,10 +1,14 @@
 'use server';
 
 import { headers, cookies } from 'next/headers';
-import { AuthUtils } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
-import { logger } from '@/lib/logger';
+import { AuthUtils } from '@/lib/services/auth';
+import { prisma } from '@/lib/db/prisma';
+import { logger } from '@/lib/services/logger';
 import { loginSchema, registerSchema } from '@/lib/validations';
+import { authRateLimiter } from '@/lib/services/rate-limiter';
+import { COOKIE_CONFIG } from '@/lib/config';
+import { getClientIp, getTraceIds } from '@/lib/utils/request';
+import { logAuthSuccess, logAuthFailure, logRegisterFailure } from '@/lib/utils/auth-logger';
 
 export interface AuthState {
   error?: string;
@@ -19,18 +23,34 @@ export interface AuthState {
 }
 
 export async function loginAction(
-  prevState: AuthState | null,
+  _prevState: AuthState | null,
   formData: FormData
 ): Promise<AuthState> {
   const email = formData.get('email') as string;
   const password = formData.get('password') as string;
 
-  // Get trace ID and correlation ID from headers or generate them
   const headersList = await headers();
-  const traceId = headersList.get('x-trace-id') || crypto.randomUUID();
-  const correlationId = headersList.get('x-correlation-id') || crypto.randomUUID();
+  const { traceId, correlationId } = getTraceIds(headersList);
 
-  // Validate input
+  const clientIp = getClientIp(headersList);
+
+  const rateLimitResult = await authRateLimiter.checkLimit(
+    `login:${clientIp}`,
+    {
+      operation: 'login',
+      email,
+      traceId,
+      correlationId,
+    }
+  );
+
+  if (!rateLimitResult.allowed) {
+    return {
+      error: 'Too many login attempts. Please try again later.',
+      success: false,
+    };
+  }
+
   const validationResult = loginSchema.safeParse({ email, password });
   if (!validationResult.success) {
     const firstError = validationResult.error.issues[0];
@@ -54,15 +74,7 @@ export async function loginAction(
     });
 
     if (!user) {
-      await logger.logAuthEvent({
-        timestamp: new Date().toISOString(),
-        event: 'failed_login',
-        email,
-        success: false,
-        metadata: { reason: 'User not found' },
-        traceId,
-        correlationId,
-      });
+      await logAuthFailure('User not found', email, traceId, correlationId);
 
       return {
         error: 'Invalid credentials',
@@ -73,16 +85,7 @@ export async function loginAction(
     const validPassword = await AuthUtils.verifyPassword(password, user.password);
 
     if (!validPassword) {
-      await logger.logAuthEvent({
-        timestamp: new Date().toISOString(),
-        event: 'failed_login',
-        userId: user.id,
-        email: user.email,
-        success: false,
-        metadata: { reason: 'Invalid password' },
-        traceId,
-        correlationId,
-      });
+      await logAuthFailure('Invalid password', user.email, traceId, correlationId, user.id);
 
       return {
         error: 'Invalid credentials',
@@ -96,24 +99,15 @@ export async function loginAction(
       role: user.role,
     });
 
-    await logger.logAuthEvent({
-      timestamp: new Date().toISOString(),
-      event: 'login',
-      userId: user.id,
-      email: user.email,
-      success: true,
-      traceId,
-      correlationId,
-    });
+    await logAuthSuccess('login', user.id, user.email, traceId, correlationId);
 
-    // Set HTTP-only cookie for server-side auth
     const cookieStore = await cookies();
-    cookieStore.set('auth-token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-      path: '/',
+    cookieStore.set(COOKIE_CONFIG.name, token, {
+      httpOnly: COOKIE_CONFIG.httpOnly,
+      secure: COOKIE_CONFIG.secure,
+      sameSite: COOKIE_CONFIG.sameSite,
+      maxAge: COOKIE_CONFIG.maxAge,
+      path: COOKIE_CONFIG.path,
     });
 
     return {
@@ -137,7 +131,7 @@ export async function loginAction(
 }
 
 export async function registerAction(
-  prevState: AuthState | null,
+  _prevState: AuthState | null,
   formData: FormData
 ): Promise<AuthState> {
   const email = formData.get('email') as string;
@@ -145,12 +139,28 @@ export async function registerAction(
   const firstName = formData.get('firstName') as string;
   const lastName = formData.get('lastName') as string;
 
-  // Get trace ID and correlation ID from headers or generate them
   const headersList = await headers();
-  const traceId = headersList.get('x-trace-id') || crypto.randomUUID();
-  const correlationId = headersList.get('x-correlation-id') || crypto.randomUUID();
+  const { traceId, correlationId } = getTraceIds(headersList);
 
-  // Validate input
+  const clientIp = getClientIp(headersList);
+
+  const rateLimitResult = await authRateLimiter.checkLimit(
+    `register:${clientIp}`,
+    {
+      operation: 'register',
+      email,
+      traceId,
+      correlationId,
+    }
+  );
+
+  if (!rateLimitResult.allowed) {
+    return {
+      error: 'Too many registration attempts. Please try again later.',
+      success: false,
+    };
+  }
+
   const validationResult = registerSchema.safeParse({ email, password, firstName, lastName });
   if (!validationResult.success) {
     const firstError = validationResult.error.issues[0];
@@ -166,15 +176,7 @@ export async function registerAction(
     });
 
     if (existingUser) {
-      await logger.logAuthEvent({
-        timestamp: new Date().toISOString(),
-        event: 'failed_register',
-        email,
-        success: false,
-        metadata: { reason: 'Email already exists' },
-        traceId,
-        correlationId,
-      });
+      await logRegisterFailure('Email already exists', email, traceId, correlationId);
 
       return {
         error: 'Email already exists',
@@ -184,7 +186,6 @@ export async function registerAction(
 
     const hashedPassword = await AuthUtils.hashPassword(password);
 
-    // Check if this is the first user to assign SUPER_ADMIN role
     const userCount = await prisma.user.count();
     const isFirstUser = userCount === 0;
 
@@ -211,24 +212,15 @@ export async function registerAction(
       role: user.role,
     });
 
-    await logger.logAuthEvent({
-      timestamp: new Date().toISOString(),
-      event: 'register',
-      userId: user.id,
-      email: user.email,
-      success: true,
-      traceId,
-      correlationId,
-    });
+    await logAuthSuccess('register', user.id, user.email, traceId, correlationId);
 
-    // Set HTTP-only cookie for server-side auth
     const cookieStore = await cookies();
-    cookieStore.set('auth-token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-      path: '/',
+    cookieStore.set(COOKIE_CONFIG.name, token, {
+      httpOnly: COOKIE_CONFIG.httpOnly,
+      secure: COOKIE_CONFIG.secure,
+      sameSite: COOKIE_CONFIG.sameSite,
+      maxAge: COOKIE_CONFIG.maxAge,
+      path: COOKIE_CONFIG.path,
     });
 
     return {
@@ -248,12 +240,12 @@ export async function registerAction(
 
 export async function logoutAction() {
   const cookieStore = await cookies();
-  cookieStore.delete('auth-token');
+  cookieStore.delete(COOKIE_CONFIG.name);
 }
 
 export async function getCurrentUser() {
   const cookieStore = await cookies();
-  const token = cookieStore.get('auth-token')?.value;
+  const token = cookieStore.get(COOKIE_CONFIG.name)?.value;
 
   if (!token) {
     return null;

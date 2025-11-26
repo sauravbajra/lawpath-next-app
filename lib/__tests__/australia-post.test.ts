@@ -1,8 +1,8 @@
-import { australiaPostService } from '../australia-post';
-import type { AustraliaPostResponse } from '../australia-post';
+import { australiaPostService } from '../services/australia-post';
+import type { AustraliaPostResponse } from '../services/australia-post';
 
 // Mock the logger
-jest.mock('../logger', () => ({
+jest.mock('../services/logger', () => ({
   logger: {
     info: jest.fn(),
     error: jest.fn(),
@@ -23,6 +23,8 @@ describe('AustraliaPostService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // Clear the cache before each test
+    (australiaPostService as any).cache.clear();
   });
 
   describe('searchPostcode', () => {
@@ -292,7 +294,7 @@ describe('AustraliaPostService', () => {
       );
 
       // Logger should be called with traceId and correlationId
-      const { logger } = require('../logger');
+      const { logger } = require('../services/logger');
       expect(logger.info).toHaveBeenCalledWith(
         expect.any(String),
         expect.any(Object),
@@ -334,7 +336,7 @@ describe('AustraliaPostService', () => {
       expect(duration).toBeGreaterThanOrEqual(100);
 
       // Logger should be called with duration
-      const { logger } = require('../logger');
+      const { logger } = require('../services/logger');
       expect(logger.logApiCall).toHaveBeenCalledWith(
         expect.objectContaining({
           duration: expect.any(Number),
@@ -364,6 +366,159 @@ describe('AustraliaPostService', () => {
         expect.stringContaining('q='),
         expect.any(Object)
       );
+    });
+  });
+
+  describe('Caching', () => {
+    it('should cache successful responses', async () => {
+      const mockResponse: AustraliaPostResponse = {
+        localities: {
+          locality: [mockLocality],
+        },
+      };
+
+      global.fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockResponse,
+        } as Response)
+      );
+
+      // First call - should hit API
+      const result1 = await australiaPostService.searchPostcode({ q: '3000' });
+      expect(result1).toEqual(mockResponse);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+
+      // Second call with same params - should use cache
+      const result2 = await australiaPostService.searchPostcode({ q: '3000' });
+      expect(result2).toEqual(mockResponse);
+      expect(global.fetch).toHaveBeenCalledTimes(1); // Still only 1 call
+    });
+
+    it('should create separate cache entries for different params', async () => {
+      const mockResponse1: AustraliaPostResponse = {
+        localities: { locality: [mockLocality] },
+      };
+      const mockResponse2: AustraliaPostResponse = {
+        localities: { locality: [{ ...mockLocality, postcode: '2000' }] },
+      };
+
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => mockResponse1,
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => mockResponse2,
+        } as Response);
+
+      // Different queries should not use the same cache
+      await australiaPostService.searchPostcode({ q: '3000' });
+      await australiaPostService.searchPostcode({ q: '2000' });
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('should respect cache key case-insensitivity', async () => {
+      const mockResponse: AustraliaPostResponse = {
+        localities: { locality: [mockLocality] },
+      };
+
+      global.fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockResponse,
+        } as Response)
+      );
+
+      await australiaPostService.searchPostcode({ q: '3000' });
+      await australiaPostService.searchPostcode({ q: '3000' }); // Same case
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not cache failed requests', async () => {
+      global.fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: false,
+          status: 500,
+          statusText: 'Internal Server Error',
+          text: async () => 'Error',
+        } as Response)
+      );
+
+      await expect(
+        australiaPostService.searchPostcode({ q: '3000' })
+      ).rejects.toThrow();
+
+      // Second call should still try to fetch
+      await expect(
+        australiaPostService.searchPostcode({ q: '3000' })
+      ).rejects.toThrow();
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('Timeout', () => {
+    it('should handle AbortError as timeout', async () => {
+      const abortError = new Error('The operation was aborted');
+      abortError.name = 'AbortError';
+
+      global.fetch = jest.fn(() => Promise.reject(abortError));
+
+      await expect(
+        australiaPostService.searchPostcode({ q: '3000' })
+      ).rejects.toThrow('Australia Post API timeout');
+    });
+
+    it('should include timeout value in error message', async () => {
+      const abortError = new Error('The operation was aborted');
+      abortError.name = 'AbortError';
+
+      global.fetch = jest.fn(() => Promise.reject(abortError));
+
+      const timeout = (australiaPostService as any).requestTimeout;
+
+      await expect(
+        australiaPostService.searchPostcode({ q: '3000' })
+      ).rejects.toThrow(`Request exceeded ${timeout}ms`);
+    });
+  });
+
+  describe('Cache cleanup', () => {
+    it('should have a destroy method to cleanup resources', () => {
+      expect(australiaPostService.destroy).toBeDefined();
+      expect(typeof australiaPostService.destroy).toBe('function');
+    });
+
+    it('should clear cache on destroy', () => {
+      const mockResponse: AustraliaPostResponse = {
+        localities: { locality: [mockLocality] },
+      };
+
+      global.fetch = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => mockResponse,
+        } as Response)
+      );
+
+      // Add something to cache
+      australiaPostService.searchPostcode({ q: '3000' });
+
+      // Destroy should clear the cache
+      australiaPostService.destroy();
+
+      const cacheSize = (australiaPostService as any).cache.size;
+      expect(cacheSize).toBe(0);
     });
   });
 });

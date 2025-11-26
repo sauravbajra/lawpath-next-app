@@ -14,7 +14,6 @@ process.env.AUSTRALIA_POST_API_TOKEN = 'test-token'
 process.env.ELASTICSEARCH_NODE = 'https://test-elasticsearch.local:9200'
 process.env.ELASTICSEARCH_API_KEY = 'test-api-key'
 process.env.ELASTICSEARCH_INDEX_PREFIX = 'test'
-process.env.DISABLE_ELASTICSEARCH_LOGGING = 'true'
 process.env.NODE_ENV = 'test'
 
 // Mock Next.js router

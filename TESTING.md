@@ -5,15 +5,16 @@ This document describes the comprehensive testing infrastructure added to the La
 ## Overview
 
 The testing setup includes:
-- **Unit Tests**: Testing individual functions and utilities
-- **Integration Tests**: Testing GraphQL resolvers and API interactions
-- **Component Tests**: Testing React components and user interactions
+- **Unit Tests**: Testing individual functions and utilities (rate limiting, auth, validation, API services)
+- **Integration Tests**: Testing GraphQL resolvers with mocked dependencies
+- **Component Tests**: Testing React components with Server Actions and user interactions
 
 ## Test Statistics
 
-- **Total Test Suites**: 7
-- **Total Tests**: 132
-- **Coverage Areas**: Auth utilities, validations, API services, GraphQL resolvers, and React components
+- **Total Test Suites**: 8
+- **Total Tests**: 132+
+- **Coverage Areas**: Rate limiting, auth utilities, validations, API services, GraphQL resolvers, and React components
+- **Coverage Target**: 70% across all metrics (branches, functions, lines, statements)
 
 ## Running Tests
 
@@ -37,8 +38,25 @@ npm run test:ci
 
 ### Unit Tests
 
-#### 1. Authentication Utilities (`lib/__tests__/auth.test.ts`)
-Tests for `lib/auth.ts` covering:
+#### 1. Rate Limiter (`lib/__tests__/rate-limiter.test.ts`)
+Tests for `lib/services/rate-limiter.ts` covering:
+- ✅ Rate limit tracking per unique key
+- ✅ Sliding window algorithm implementation
+- ✅ Request blocking when limit exceeded
+- ✅ Time window enforcement
+- ✅ Automatic cleanup of stale entries
+- ✅ Multiple concurrent rate limiters
+- ✅ Edge cases (boundary conditions, cleanup timing)
+
+**Key Test Cases**:
+- Requests within limit are allowed
+- Requests exceeding limit are blocked
+- Time window resets correctly
+- Cleanup removes only expired entries
+- Multiple limiters operate independently
+
+#### 2. Authentication Utilities (`lib/__tests__/auth.test.ts`)
+Tests for `lib/services/auth.ts` covering:
 - ✅ Password hashing with bcrypt
 - ✅ Password verification
 - ✅ JWT token generation
@@ -54,7 +72,7 @@ Tests for `lib/auth.ts` covering:
 - Expired/invalid tokens are rejected
 - Bearer token extraction handles edge cases
 
-#### 2. Validation Schemas (`lib/__tests__/validations.test.ts`)
+#### 3. Validation Schemas (`lib/__tests__/validations.test.ts`)
 Tests for `lib/validations.ts` covering:
 - ✅ Login schema validation
 - ✅ Registration schema validation with password strength requirements
@@ -70,8 +88,8 @@ Tests for `lib/validations.ts` covering:
 - Suburb accepts letters, spaces, hyphens, apostrophes
 - All 8 Australian states are validated
 
-#### 3. Australia Post Service (`lib/__tests__/australia-post.test.ts`)
-Tests for `lib/australia-post.ts` covering:
+#### 4. Australia Post Service (`lib/__tests__/australia-post.test.ts`)
+Tests for `lib/services/australia-post.ts` covering:
 - ✅ Successful API calls
 - ✅ Query parameter handling (postcode, state)
 - ✅ Authorization header inclusion
@@ -90,8 +108,8 @@ Tests for `lib/australia-post.ts` covering:
 
 ### Integration Tests
 
-#### 4. GraphQL Resolvers (`graphql/__tests__/resolvers.test.ts`)
-Tests for `graphql/resolvers.ts` covering:
+#### 5. GraphQL Resolvers (`lib/graphql/__tests__/resolvers.test.ts`)
+Tests for `lib/graphql/resolvers.ts` covering:
 - ✅ Query.me - authenticated user data retrieval
 - ✅ Query.searchPostcode - postcode search with authentication
 - ✅ Query.verifyAddress - address verification with exact and partial matching
@@ -111,7 +129,7 @@ Tests for `graphql/resolvers.ts` covering:
 
 ### Component Tests
 
-#### 5. Login Page (`app/login/__tests__/page.test.tsx`)
+#### 6. Login Page (`app/login/__tests__/page.test.tsx`)
 Tests for `app/login/page.tsx` covering:
 - ✅ Form rendering
 - ✅ Input field validation (email, password)
@@ -128,7 +146,7 @@ Tests for `app/login/page.tsx` covering:
 - Server errors are displayed to users
 - Loading text appears during submission
 
-#### 6. Register Page (`app/register/__tests__/page.test.tsx`)
+#### 7. Register Page (`app/register/__tests__/page.test.tsx`)
 Tests for `app/register/page.tsx` covering:
 - ✅ Form rendering with all fields
 - ✅ Password strength validation
@@ -145,7 +163,7 @@ Tests for `app/register/page.tsx` covering:
 - First name and last name are trimmed
 - Registration errors are displayed
 
-#### 7. Address Verification Page (`app/__tests__/page.test.tsx`)
+#### 8. Address Verification Page (`app/__tests__/page.test.tsx`)
 Tests for `app/page.tsx` covering:
 - ✅ Form rendering
 - ✅ Postcode validation (format and range)
@@ -247,7 +265,7 @@ describe('MyPage', () => {
 ### Mocking External Services
 
 ```typescript
-jest.mock('@/lib/australia-post', () => ({
+jest.mock('@/lib/services/australia-post', () => ({
   australiaPostService: {
     searchPostcode: jest.fn(),
   },
@@ -257,7 +275,7 @@ jest.mock('@/lib/australia-post', () => ({
 ### Mocking Prisma
 
 ```typescript
-jest.mock('@/lib/prisma', () => ({
+jest.mock('@/lib/db/prisma', () => ({
   prisma: {
     user: {
       findUnique: jest.fn(),
@@ -273,6 +291,51 @@ Already set up in `jest.setup.js`. Access via:
 ```typescript
 const { useRouter } = require('next/navigation');
 const mockPush = useRouter().push;
+```
+
+## Testing Server Actions
+
+The application uses Next.js Server Actions for authentication (`app/actions/auth.ts`). These are tested indirectly through component tests:
+
+### Mocking Server Actions
+
+```typescript
+// Mock the auth actions module
+jest.mock('@/app/actions/auth', () => ({
+  loginAction: jest.fn(),
+  registerAction: jest.fn(),
+  getCurrentUser: jest.fn(),
+  logoutAction: jest.fn(),
+  isSuperAdmin: jest.fn(),
+}));
+
+// In tests, import and configure the mock
+import { loginAction } from '@/app/actions/auth';
+
+it('should call loginAction on form submit', async () => {
+  const mockLoginAction = loginAction as jest.MockedFunction<typeof loginAction>;
+  mockLoginAction.mockResolvedValue({ success: true, user: mockUser });
+
+  // ... render component and submit form ...
+
+  expect(mockLoginAction).toHaveBeenCalledWith(expect.any(FormData));
+});
+```
+
+### Testing Rate Limited Actions
+
+Server Actions include rate limiting that's applied before the business logic:
+
+```typescript
+it('should show rate limit error when too many attempts', async () => {
+  const mockLoginAction = loginAction as jest.MockedFunction<typeof loginAction>;
+  mockLoginAction.mockResolvedValue({
+    success: false,
+    error: 'Too many login attempts. Please try again later.',
+  });
+
+  // ... test rate limit error handling ...
+});
 ```
 
 ## Common Testing Patterns
@@ -342,6 +405,46 @@ This command:
 - Focus on untested branches and functions
 - Add tests for edge cases
 
+## Testing Rate Limiting
+
+The application uses in-memory rate limiting for both authentication and API endpoints:
+
+```typescript
+// lib/__tests__/rate-limiter.test.ts demonstrates testing patterns
+import { RateLimiter } from '@/lib/services/rate-limiter';
+
+describe('RateLimiter', () => {
+  it('should allow requests within limit', async () => {
+    const limiter = new RateLimiter({
+      windowMs: 1000,
+      maxAttempts: 5,
+    });
+
+    // Make 5 requests - all should succeed
+    for (let i = 0; i < 5; i++) {
+      const result = await limiter.check('test-key');
+      expect(result.allowed).toBe(true);
+    }
+  });
+
+  it('should block requests exceeding limit', async () => {
+    const limiter = new RateLimiter({
+      windowMs: 1000,
+      maxAttempts: 5,
+    });
+
+    // Make 5 requests (allowed), then 6th should be blocked
+    for (let i = 0; i < 5; i++) {
+      await limiter.check('test-key');
+    }
+
+    const result = await limiter.check('test-key');
+    expect(result.allowed).toBe(false);
+    expect(result.retryAfter).toBeGreaterThan(0);
+  });
+});
+```
+
 ## Best Practices
 
 1. **Test Behavior, Not Implementation**: Focus on what the code does, not how it does it
@@ -352,6 +455,9 @@ This command:
 6. **Keep Tests Fast**: Unit tests should run in milliseconds
 7. **Use Testing Library Best Practices**: Query by accessible roles and labels
 8. **Clean Up After Tests**: Reset mocks and clear state between tests
+9. **Test Server Actions Through Components**: Server Actions are best tested through their component consumers
+10. **Test Rate Limiting Behavior**: Verify both allowed and blocked scenarios for rate-limited endpoints
+11. **Mock Time-Dependent Code**: Use `jest.useFakeTimers()` for testing timeouts and intervals
 
 ## Additional Resources
 

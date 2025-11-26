@@ -10,15 +10,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { isSuperAdmin } from '@/app/actions/auth';
+import { useAuth } from '@/app/_contexts/AuthContext';
 import { fetchLogs, type LogEntry } from '@/app/actions/logs';
 
 type LogType = 'logs' | 'auth' | 'api-calls' | 'errors';
 
 export default function LogsPage() {
   const router = useRouter();
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
+  const { isSuperAdmin: isAuthorized, isLoading: checkingAuth } = useAuth();
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logType, setLogType] = useState<LogType>('logs');
   const [search, setSearch] = useState('');
@@ -30,20 +29,12 @@ export default function LogsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
-  // Check if user is super admin
+  // Check if user is super admin and redirect if not
   useEffect(() => {
-    const checkAuthorization = async () => {
-      const authorized = await isSuperAdmin();
-      if (!authorized) {
-        router.push('/');
-        return;
-      }
-      setIsAuthorized(true);
-      setCheckingAuth(false);
-    };
-
-    checkAuthorization();
-  }, [router]);
+    if (!checkingAuth && !isAuthorized) {
+      router.push('/');
+    }
+  }, [checkingAuth, isAuthorized, router]);
 
   useEffect(() => {
     if (isAuthorized) {

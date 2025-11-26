@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
+import { SECURITY_CONFIG, COOKIE_CONFIG, AUTH_CONFIG } from './lib/config';
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-this-in-production'
-);
+const JWT_SECRET = new TextEncoder().encode(AUTH_CONFIG.jwtSecret);
 
 // Public routes that don't require authentication
 const publicRoutes = ['/login', '/register'];
@@ -18,6 +17,34 @@ async function verifyToken(token: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+function addSecurityHeaders(response: NextResponse): void {
+  // Prevent clickjacking attacks
+  response.headers.set('X-Frame-Options', 'DENY');
+
+  // Prevent MIME type sniffing
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+
+  // Control referrer information
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  // Disable browser features that could be exploited
+  response.headers.set(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), interest-cohort=()'
+  );
+
+  // Enable XSS protection (legacy browsers)
+  response.headers.set('X-XSS-Protection', '1; mode=block');
+
+  // Strict Transport Security (HSTS) - only in production with HTTPS
+  if (SECURITY_CONFIG.enableHsts) {
+    response.headers.set(
+      'Strict-Transport-Security',
+      `max-age=${SECURITY_CONFIG.hstsMaxAge}; includeSubDomains; preload`
+    );
   }
 }
 
@@ -37,57 +64,66 @@ export async function proxy(request: NextRequest) {
 
   // Skip auth check for public routes and API routes
   if (isPublicRoute || isPublicApiRoute || pathname.startsWith('/api/')) {
-    const response = NextResponse.next();
-
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set('x-trace-id', traceId);
     requestHeaders.set('x-correlation-id', correlationId);
 
-    response.headers.set('x-trace-id', traceId);
-    response.headers.set('x-correlation-id', correlationId);
-
-    return NextResponse.next({
+    const response = NextResponse.next({
       request: {
         headers: requestHeaders,
       },
     });
+
+    response.headers.set('x-trace-id', traceId);
+    response.headers.set('x-correlation-id', correlationId);
+
+    // Add security headers
+    addSecurityHeaders(response);
+
+    return response;
   }
 
-  // Get token from cookie
-  const token = request.cookies.get('auth-token')?.value;
+  const token = request.cookies.get(COOKIE_CONFIG.name)?.value;
 
-  // If no token, redirect to login
   if (!token) {
     const loginUrl = new URL('/login', request.url);
-    return NextResponse.redirect(loginUrl);
+    const response = NextResponse.redirect(loginUrl);
+
+    addSecurityHeaders(response);
+
+    return response;
   }
 
   // Verify token
   const isValid = await verifyToken(token);
 
   if (!isValid) {
-    // Invalid token, clear cookie and redirect to login
     const loginUrl = new URL('/login', request.url);
     const response = NextResponse.redirect(loginUrl);
-    response.cookies.delete('auth-token');
+    response.cookies.delete(COOKIE_CONFIG.name);
+
+    addSecurityHeaders(response);
+
     return response;
   }
 
   // Valid token, proceed with request
-  const response = NextResponse.next();
-
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-trace-id', traceId);
   requestHeaders.set('x-correlation-id', correlationId);
 
-  response.headers.set('x-trace-id', traceId);
-  response.headers.set('x-correlation-id', correlationId);
-
-  return NextResponse.next({
+  const response = NextResponse.next({
     request: {
       headers: requestHeaders,
     },
   });
+
+  response.headers.set('x-trace-id', traceId);
+  response.headers.set('x-correlation-id', correlationId);
+
+  addSecurityHeaders(response);
+
+  return response;
 }
 
 // Apply proxy to all routes

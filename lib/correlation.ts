@@ -4,11 +4,16 @@ const CORRELATION_ID_KEY = 'correlationId';
 
 export class CorrelationManager {
   /**
-   * Get or create a correlation ID for the current session
+   * Checks if code is running in client-side environment
+   * @returns true if window is defined (client-side), false otherwise (server-side)
    */
+  private static isClient(): boolean {
+    return typeof window !== 'undefined';
+  }
+
   static getOrCreate(): string {
-    if (typeof window === 'undefined') {
-      return ''; // Server-side, return empty
+    if (!this.isClient()) {
+      return '';
     }
 
     let correlationId = localStorage.getItem(CORRELATION_ID_KEY);
@@ -21,11 +26,8 @@ export class CorrelationManager {
     return correlationId;
   }
 
-  /**
-   * Create a new correlation ID (useful for new login sessions)
-   */
   static renew(): string {
-    if (typeof window === 'undefined') {
+    if (!this.isClient()) {
       return '';
     }
 
@@ -34,22 +36,16 @@ export class CorrelationManager {
     return correlationId;
   }
 
-  /**
-   * Clear the correlation ID (useful for logout)
-   */
   static clear(): void {
-    if (typeof window === 'undefined') {
+    if (!this.isClient()) {
       return;
     }
 
     localStorage.removeItem(CORRELATION_ID_KEY);
   }
 
-  /**
-   * Get the current correlation ID without creating one
-   */
   static get(): string | null {
-    if (typeof window === 'undefined') {
+    if (!this.isClient()) {
       return null;
     }
 

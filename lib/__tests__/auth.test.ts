@@ -1,4 +1,4 @@
-import { AuthUtils } from '../auth';
+import { AuthUtils } from '../services/auth';
 
 describe('AuthUtils', () => {
   describe('hashPassword', () => {
@@ -166,57 +166,6 @@ describe('AuthUtils', () => {
     });
   });
 
-  describe('extractTokenFromHeader', () => {
-    it('should extract token from valid Bearer header', () => {
-      const token = 'sample-jwt-token';
-      const header = `Bearer ${token}`;
-
-      const extracted = AuthUtils.extractTokenFromHeader(header);
-
-      expect(extracted).toBe(token);
-    });
-
-    it('should return null for null header', () => {
-      const extracted = AuthUtils.extractTokenFromHeader(null);
-
-      expect(extracted).toBeNull();
-    });
-
-    it('should return null for empty header', () => {
-      const extracted = AuthUtils.extractTokenFromHeader('');
-
-      expect(extracted).toBeNull();
-    });
-
-    it('should return null for header without Bearer', () => {
-      const extracted = AuthUtils.extractTokenFromHeader('sample-jwt-token');
-
-      expect(extracted).toBeNull();
-    });
-
-    it('should return null for malformed Bearer header', () => {
-      const extracted = AuthUtils.extractTokenFromHeader('Bearer');
-
-      expect(extracted).toBeNull();
-    });
-
-    it('should handle Bearer with extra spaces', () => {
-      const token = 'sample-jwt-token';
-      const header = `Bearer  ${token}`; // Extra space
-
-      const extracted = AuthUtils.extractTokenFromHeader(header);
-
-      // Should return null because split(' ') will create more than 2 parts
-      expect(extracted).toBeNull();
-    });
-
-    it('should reject Basic auth header', () => {
-      const extracted = AuthUtils.extractTokenFromHeader('Basic dXNlcjpwYXNz');
-
-      expect(extracted).toBeNull();
-    });
-  });
-
   describe('Integration: Full auth flow', () => {
     it('should complete full password hash and verify flow', async () => {
       const password = 'SecurePassword123!';
@@ -249,16 +198,6 @@ describe('AuthUtils', () => {
       expect(decoded?.userId).toBe(payload.userId);
       expect(decoded?.email).toBe(payload.email);
       expect(decoded?.role).toBe(payload.role);
-
-      // Extract from header
-      const header = `Bearer ${token}`;
-      const extracted = AuthUtils.extractTokenFromHeader(header);
-      expect(extracted).toBe(token);
-
-      // Verify extracted token
-      const verifiedFromHeader = AuthUtils.verifyToken(extracted!);
-      expect(verifiedFromHeader).toBeDefined();
-      expect(verifiedFromHeader?.userId).toBe(payload.userId);
     });
   });
 });

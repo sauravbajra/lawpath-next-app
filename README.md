@@ -1,16 +1,18 @@
 # Lawpath Next.js Application
 
-A secure Next.js application with custom authentication, GraphQL API integration with Australia Post API, and comprehensive Elasticsearch logging.
+A secure Next.js application with Server Actions authentication, GraphQL API integration with Australia Post API, comprehensive Elasticsearch logging, and production-ready security features.
 
 ## Features
 
-- **Secure Authentication**: Custom JWT-based authentication with bcrypt password hashing
+- **Secure Authentication**: Server Actions-based JWT authentication with bcrypt password hashing
+- **Rate Limiting**: In-memory rate limiting for auth and API endpoints
+- **Security Headers**: Comprehensive CSP, HSTS, and security headers via Next.js 16 proxy
 - **GraphQL API**: GraphQL Yoga server for flexible data querying
-- **REST API**: Alternative REST endpoints for authentication
-- **Australia Post Integration**: Search postcodes and locations via GraphQL
+- **Australia Post Integration**: Search postcodes and verify addresses with caching
 - **Elasticsearch Logging**: Comprehensive logging for requests, auth events, API calls, and errors
 - **PostgreSQL Database**: User data persistence with Prisma ORM
 - **TypeScript**: Full type safety across the application
+- **Centralized Configuration**: Type-safe configuration management via `lib/config.ts`
 - **Docker Compose**: Containerized PostgreSQL database
 
 ## Architecture
@@ -18,28 +20,41 @@ A secure Next.js application with custom authentication, GraphQL API integration
 ```
 lawpath-next-app/
 ├── app/                          # Next.js App Router
+│   ├── _contexts/               # App-wide React contexts
+│   │   └── AuthContext.tsx
+│   ├── actions/
+│   │   └── auth.ts              # Server Actions for authentication
 │   ├── api/
-│   │   ├── auth/                # REST authentication endpoints
-│   │   │   ├── login/
-│   │   │   └── register/
 │   │   └── graphql/             # GraphQL Yoga endpoint
+│   ├── login/                   # Login page
+│   ├── register/                # Register page
+│   ├── logs/                    # Logs viewer page
 │   ├── globals.css              # Global styles
-│   ├── layout.tsx               # Root layout
-│   └── page.tsx                 # Main page with UI
-├── graphql/
-│   ├── schema.ts                # GraphQL type definitions
-│   └── resolvers.ts             # GraphQL resolvers
+│   ├── layout.tsx               # Root layout with proxy
+│   └── page.tsx                 # Address verification page
 ├── lib/
-│   ├── auth.ts                  # Authentication utilities (JWT, bcrypt)
-│   ├── australia-post.ts        # Australia Post API service
-│   ├── elasticsearch.ts         # Elasticsearch client
-│   ├── logger.ts                # Comprehensive logging service
-│   ├── prisma.ts                # Prisma client singleton
-│   └── init-elasticsearch.ts    # Elasticsearch index initialization
+│   ├── db/                      # Database clients
+│   │   ├── elasticsearch.ts
+│   │   └── prisma.ts
+│   ├── graphql/                 # GraphQL schema, resolvers, queries
+│   │   ├── schema.ts
+│   │   ├── resolvers.ts
+│   │   └── queries.ts
+│   ├── services/                # Business logic services
+│   │   ├── auth.ts
+│   │   ├── australia-post.ts
+│   │   ├── logger.ts
+│   │   └── rate-limiter.ts
+│   ├── config.ts                # Centralized configuration
+│   ├── validations.ts           # Zod validation schemas
+│   └── scripts/                 # CLI scripts
+│       └── init-elasticsearch.ts
 ├── prisma/
 │   └── schema.prisma            # Database schema
+├── proxy.ts                     # Next.js 16 proxy (auth, security headers, trace IDs)
 ├── docker-compose.yml           # PostgreSQL container
-└── .env                         # Environment variables
+├── .env                         # Environment variables (create from .env.example)
+└── CLAUDE.md                    # Development guidelines
 ```
 
 ## Tech Stack
@@ -108,103 +123,59 @@ Copy `.env.example` to `.env` and update with your configuration:
 cp .env.example .env
 ```
 
-The `.env` file should contain:
+**See `.env.example` for the complete list of all available configuration options.**
 
-```env
-# Database
-# PostgreSQL Configuration (used by Docker Compose and Prisma)
-POSTGRES_USER="pg-user"
-POSTGRES_PASSWORD="pg-pass"
-POSTGRES_DB="pg-db"
+Key configuration areas:
+- **Database**: PostgreSQL connection settings
+- **Authentication**: JWT secrets, token expiration, bcrypt salt rounds
+- **Cookie Settings**: HTTP-only cookies, secure flags, SameSite policy
+- **Rate Limiting**: Window sizes and attempt limits for auth and API endpoints
+- **Security Headers**: CSP mode, HSTS settings
+- **Elasticsearch**: Connection details and logging configuration
+- **Australia Post**: API credentials, caching, and timeout settings
 
-# JWT Secret (generate a strong secret for production)
-JWT_SECRET="your-super-secret-jwt-key-change-this-in-production"
-JWT_EXPIRES_IN="7d"
-
-# Australia Post API
-AUSTRALIA_POST_API_URL="https://xxxxxxxxxx.execute-api.xxxxxx.amazonaws.com/xxxxxx/postcode/search.json"
-AUSTRALIA_POST_API_TOKEN="your-australia-post-api-token"
-
-# Elasticsearch
-ELASTICSEARCH_NODE="https://xxxxxxxxxx.es.xxxxxx.aws.elastic.cloud:443"
-ELASTICSEARCH_API_KEY="your-elasticsearch-api-key"
-ELASTICSEARCH_INDEX_PREFIX="your-name-or-environment"
-
-# Next.js
-NEXT_PUBLIC_API_URL="http://localhost:3000"
-```
+All configuration is centralized in `lib/config.ts` with type-safe defaults. Required variables:
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
+- `JWT_SECRET` (⚠️ **must be changed for production!**)
+- `ELASTICSEARCH_NODE`, `ELASTICSEARCH_API_KEY`, `ELASTICSEARCH_INDEX_PREFIX`
+- `AUSTRALIA_POST_API_URL`, `AUSTRALIA_POST_API_TOKEN`
 
 ## API Endpoints
 
-### REST API
+### Authentication (Server Actions)
 
-#### Register
-```bash
-POST /api/auth/register
-Content-Type: application/json
+Authentication is handled via Next.js Server Actions in `app/actions/auth.ts`:
 
-{
-  "email": "user@example.com",
-  "password": "password123",
-  "firstName": "John",
-  "lastName": "Doe"
-}
-```
+- **`loginAction`**: User login with rate limiting (5 attempts per 15 minutes)
+- **`registerAction`**: User registration with rate limiting (5 attempts per 15 minutes)
+- **`logoutAction`**: Clear authentication cookie
+- **`getCurrentUser`**: Get authenticated user details
+- **`isSuperAdmin`**: Check if user has SUPER_ADMIN role
 
-#### Login
-```bash
-POST /api/auth/login
-Content-Type: application/json
+Server Actions automatically set HTTP-only cookies for secure session management. No manual token handling required in the browser.
 
-{
-  "email": "user@example.com",
-  "password": "password123"
-}
-```
+**Rate Limiting**: Both login and register enforce rate limits per IP address to prevent brute-force attacks.
 
 ### GraphQL API
 
 **Endpoint**: `http://localhost:3000/api/graphql`
 
-#### Register Mutation
+All GraphQL queries require authentication (authenticated via cookie set by Server Actions).
+
+#### Get Current User
 ```graphql
-mutation Register {
-  register(
-    email: "user@example.com"
-    password: "password123"
-    firstName: "John"
-    lastName: "Doe"
-  ) {
-    token
-    user {
-      id
-      email
-      firstName
-      lastName
-    }
+query Me {
+  me {
+    id
+    email
+    firstName
+    lastName
+    role
   }
 }
 ```
 
-#### Login Mutation
-```graphql
-mutation Login {
-  login(
-    email: "user@example.com"
-    password: "password123"
-  ) {
-    token
-    user {
-      id
-      email
-      firstName
-      lastName
-    }
-  }
-}
-```
-
-#### Search Postcode Query (Requires Authentication)
+#### Search Postcode (Rate Limited: 60 requests/minute)
 ```graphql
 query SearchPostcode {
   searchPostcode(q: "3004", state: "VIC") {
@@ -221,10 +192,32 @@ query SearchPostcode {
 }
 ```
 
-Add the JWT token in headers:
+#### Verify Address (Rate Limited: 60 requests/minute)
+```graphql
+query VerifyAddress {
+  verifyAddress(
+    postcode: "3004"
+    suburb: "Melbourne"
+    state: "VIC"
+  ) {
+    isValid
+    message
+    matchedLocality {
+      id
+      location
+      postcode
+      state
+      category
+      latitude
+      longitude
+    }
+  }
+}
 ```
-Authorization: Bearer <your-token>
-```
+
+**Authentication**: Requests are authenticated via HTTP-only cookies (automatically included by browser).
+
+**Rate Limiting**: API queries enforce 60 requests per minute per IP + userId combination.
 
 ## Database Schema
 
@@ -236,10 +229,15 @@ model User {
   password  String
   firstName String?
   lastName  String?
+  role      String   @default("USER")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@map("users")
 }
 ```
+
+**Note**: The first registered user automatically receives the `SUPER_ADMIN` role. Super admins have access to the logs viewer at `/logs`.
 
 ## Logging
 
@@ -288,11 +286,39 @@ npm run elasticsearch:init   # Initialize Elasticsearch indices
 
 ## Security Features
 
-- **Password Hashing**: bcryptjs with 10 salt rounds
-- **JWT Tokens**: Secure token-based authentication
-- **Token Validation**: Automatic token verification on protected routes
-- **Secure Headers**: Authorization via Bearer tokens
-- **Environment Variables**: Sensitive data in .env file (gitignored)
+### Authentication & Authorization
+- **Password Hashing**: bcryptjs with configurable salt rounds (default: 10)
+- **JWT Tokens**: Secure token-based authentication with HTTP-only cookies
+- **Cookie Security**: Configurable `httpOnly`, `secure`, `sameSite`, and `maxAge` settings
+- **Token Validation**: Automatic token verification via proxy
+- **Role-Based Access**: Super admin role for privileged operations
+
+### Rate Limiting
+- **Authentication**: 5 attempts per 15 minutes per IP (login/register)
+- **API Queries**: 60 requests per minute per IP + userId (GraphQL queries)
+- **Sliding Window**: Uses sliding window algorithm (not fixed window)
+- **Automatic Cleanup**: Stale entries cleaned up every 5 minutes
+
+### Security Headers (via Next.js 16 Proxy)
+- **Content Security Policy (CSP)**: Strict resource loading policies
+  - Configurable mode: `enforce` (production) or `report-only` (development)
+  - Optional violation reporting via `CSP_REPORT_URI`
+- **X-Frame-Options**: DENY (prevents clickjacking)
+- **X-Content-Type-Options**: nosniff (prevents MIME sniffing)
+- **Referrer-Policy**: strict-origin-when-cross-origin
+- **Permissions-Policy**: Disables camera, microphone, geolocation, interest-cohort
+- **HSTS**: Strict-Transport-Security (auto-enabled in production)
+- **CSRF Protection**: Built-in Next.js Server Actions CSRF protection + SameSite cookies
+
+### Request Tracking
+- **Trace IDs**: Unique trace ID per request (auto-generated or from header)
+- **Correlation IDs**: Propagated across service boundaries
+- **Elasticsearch Logging**: All security events logged with full context
+
+### Configuration Security
+- **Centralized Config**: All security settings in `lib/config.ts`
+- **Environment Variables**: Sensitive data in `.env` (gitignored)
+- **Configuration Validation**: Startup validation ensures critical settings are secure
 
 ## UI Features
 
@@ -306,14 +332,41 @@ npm run elasticsearch:init   # Initialize Elasticsearch indices
 
 Before deploying to production:
 
-1. Change `JWT_SECRET` to a strong random secret
-2. Update database credentials
-3. Enable HTTPS
-4. Set `NODE_ENV=production`
-5. Review CORS settings for GraphQL endpoint
-6. Set up database backups
-7. Configure rate limiting
-8. Review Elasticsearch retention policies
+### Critical Security
+1. ⚠️ Change `JWT_SECRET` to a strong random secret (current default is for development only)
+2. ⚠️ Ensure `COOKIE_SECURE=true` (auto-enabled in production)
+3. ⚠️ Verify `ENABLE_HSTS=true` (auto-enabled in production)
+4. Set `CSP_MODE=enforce` (default in production)
+5. Review and customize `CSP_REPORT_URI` for violation monitoring
+
+### Database & Infrastructure
+6. Update PostgreSQL credentials for production database
+7. Set up database backups and retention policies
+8. Configure PostgreSQL connection pooling for production load
+9. Review Elasticsearch retention and backup policies
+
+### Configuration & Monitoring
+10. Set `NODE_ENV=production`
+11. Review rate limiting thresholds for production traffic patterns
+12. Configure external rate limiting (Redis) if using multiple instances
+13. Set up monitoring for Elasticsearch logs and alerts
+14. Test security headers with securityheaders.com
+
+### Authentication & Cookies
+15. Review `BCRYPT_SALT_ROUNDS` (10-12 recommended)
+16. Configure `COOKIE_SAME_SITE` based on your domain setup
+17. Set appropriate `JWT_EXPIRES_IN` and `COOKIE_MAX_AGE`
+
+### External Services
+18. Update Australia Post API credentials for production
+19. Review `AUSTRALIA_POST_CACHE_TTL` and `AUSTRALIA_POST_TIMEOUT` for production needs
+20. Verify Elasticsearch cluster is production-ready
+
+### Testing & Validation
+21. Run `npm run test:ci` to ensure all tests pass
+22. Test authentication flow end-to-end
+23. Verify CSP doesn't block legitimate resources
+24. Load test rate limiting thresholds
 
 ## Troubleshooting
 
@@ -343,10 +396,3 @@ npm run prisma:studio
 - Check network connectivity to Elasticsearch cluster
 - Ensure indices are created: `npm run elasticsearch:init`
 
-## License
-
-ISC
-
-## Support
-
-For issues or questions, please create an issue in the repository.

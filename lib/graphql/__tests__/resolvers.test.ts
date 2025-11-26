@@ -2,7 +2,7 @@ import { resolvers, GraphQLContext } from '../resolvers';
 import { GraphQLError } from 'graphql';
 
 // Mock dependencies
-jest.mock('@/lib/prisma', () => ({
+jest.mock('@/lib/db/prisma', () => ({
   prisma: {
     user: {
       findUnique: jest.fn(),
@@ -12,13 +12,13 @@ jest.mock('@/lib/prisma', () => ({
   },
 }));
 
-jest.mock('@/lib/australia-post', () => ({
+jest.mock('@/lib/services/australia-post', () => ({
   australiaPostService: {
     searchPostcode: jest.fn(),
   },
 }));
 
-jest.mock('@/lib/logger', () => ({
+jest.mock('@/lib/services/logger', () => ({
   logger: {
     info: jest.fn(),
     error: jest.fn(),
@@ -27,23 +27,22 @@ jest.mock('@/lib/logger', () => ({
   },
 }));
 
-jest.mock('@/lib/auth', () => ({
-  AuthUtils: {
-    hashPassword: jest.fn((password: string) =>
-      Promise.resolve(`hashed_${password}`)
+jest.mock('@/lib/services/rate-limiter', () => ({
+  apiRateLimiter: {
+    checkLimit: jest.fn(() =>
+      Promise.resolve({
+        allowed: true,
+        remaining: 60,
+        resetAt: new Date(Date.now() + 60000),
+      })
     ),
-    verifyPassword: jest.fn(
-      (password: string, hashedPassword: string) =>
-        Promise.resolve(hashedPassword === `hashed_${password}`)
-    ),
-    generateToken: jest.fn(() => 'mock-jwt-token'),
   },
 }));
 
 describe('GraphQL Resolvers', () => {
-  const { prisma } = require('@/lib/prisma');
-  const { australiaPostService } = require('@/lib/australia-post');
-  const { AuthUtils } = require('@/lib/auth');
+  const { prisma } = require('@/lib/db/prisma');
+  const { australiaPostService } = require('@/lib/services/australia-post');
+  const { apiRateLimiter } = require('@/lib/services/rate-limiter');
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -300,200 +299,6 @@ describe('GraphQL Resolvers', () => {
           {},
           { postcode: '300', suburb: 'Melbourne', state: 'VIC' }, // Invalid postcode
           context
-        )
-      ).rejects.toThrow(GraphQLError);
-    });
-  });
-
-  describe('Mutation.register', () => {
-    it('should register new user successfully', async () => {
-      const mockUser = {
-        id: 'user123',
-        email: 'test@example.com',
-        firstName: 'John',
-        lastName: 'Doe',
-        role: 'USER',
-        createdAt: new Date('2024-01-01'),
-      };
-
-      prisma.user.findUnique.mockResolvedValue(null);
-      prisma.user.count.mockResolvedValue(1); // Not first user
-      prisma.user.create.mockResolvedValue(mockUser);
-
-      const result = await resolvers.Mutation.register(
-        {},
-        {
-          email: 'test@example.com',
-          password: 'Password123',
-          firstName: 'John',
-          lastName: 'Doe',
-        },
-        {} as GraphQLContext
-      );
-
-      expect(result.token).toBe('mock-jwt-token');
-      expect(result.user).toEqual(mockUser);
-      expect(AuthUtils.hashPassword).toHaveBeenCalledWith('Password123');
-    });
-
-    it('should assign SUPER_ADMIN role to first user', async () => {
-      const mockUser = {
-        id: 'user123',
-        email: 'test@example.com',
-        firstName: 'John',
-        lastName: 'Doe',
-        role: 'SUPER_ADMIN',
-        createdAt: new Date('2024-01-01'),
-      };
-
-      prisma.user.findUnique.mockResolvedValue(null);
-      prisma.user.count.mockResolvedValue(0); // First user
-      prisma.user.create.mockResolvedValue(mockUser);
-
-      const result = await resolvers.Mutation.register(
-        {},
-        {
-          email: 'test@example.com',
-          password: 'Password123',
-        },
-        {} as GraphQLContext
-      );
-
-      expect(prisma.user.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            role: 'SUPER_ADMIN',
-          }),
-        })
-      );
-    });
-
-    it('should reject duplicate email', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'existing-user',
-        email: 'test@example.com',
-      });
-
-      await expect(
-        resolvers.Mutation.register(
-          {},
-          {
-            email: 'test@example.com',
-            password: 'Password123',
-          },
-          {} as GraphQLContext
-        )
-      ).rejects.toThrow('Email already exists');
-    });
-
-    it('should validate weak password', async () => {
-      await expect(
-        resolvers.Mutation.register(
-          {},
-          {
-            email: 'test@example.com',
-            password: 'weak', // Too weak
-          },
-          {} as GraphQLContext
-        )
-      ).rejects.toThrow(GraphQLError);
-    });
-
-    it('should validate invalid email', async () => {
-      await expect(
-        resolvers.Mutation.register(
-          {},
-          {
-            email: 'not-an-email',
-            password: 'Password123',
-          },
-          {} as GraphQLContext
-        )
-      ).rejects.toThrow(GraphQLError);
-    });
-  });
-
-  describe('Mutation.login', () => {
-    it('should login user successfully', async () => {
-      const mockUser = {
-        id: 'user123',
-        email: 'test@example.com',
-        password: 'hashed_Password123',
-        firstName: 'John',
-        lastName: 'Doe',
-        role: 'USER',
-        createdAt: new Date('2024-01-01'),
-      };
-
-      prisma.user.findUnique.mockResolvedValue(mockUser);
-
-      const result = await resolvers.Mutation.login(
-        {},
-        {
-          email: 'test@example.com',
-          password: 'Password123',
-        },
-        {} as GraphQLContext
-      );
-
-      expect(result.token).toBe('mock-jwt-token');
-      expect(result.user).toBeDefined();
-      expect(result.user.email).toBe('test@example.com');
-      expect(AuthUtils.verifyPassword).toHaveBeenCalledWith(
-        'Password123',
-        'hashed_Password123'
-      );
-    });
-
-    it('should reject non-existent user', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
-
-      await expect(
-        resolvers.Mutation.login(
-          {},
-          {
-            email: 'nonexistent@example.com',
-            password: 'Password123',
-          },
-          {} as GraphQLContext
-        )
-      ).rejects.toThrow('Invalid credentials');
-    });
-
-    it('should reject incorrect password', async () => {
-      const mockUser = {
-        id: 'user123',
-        email: 'test@example.com',
-        password: 'hashed_DifferentPassword',
-        firstName: 'John',
-        lastName: 'Doe',
-        role: 'USER',
-        createdAt: new Date('2024-01-01'),
-      };
-
-      prisma.user.findUnique.mockResolvedValue(mockUser);
-
-      await expect(
-        resolvers.Mutation.login(
-          {},
-          {
-            email: 'test@example.com',
-            password: 'WrongPassword123',
-          },
-          {} as GraphQLContext
-        )
-      ).rejects.toThrow('Invalid credentials');
-    });
-
-    it('should validate input', async () => {
-      await expect(
-        resolvers.Mutation.login(
-          {},
-          {
-            email: 'not-an-email',
-            password: 'Password123',
-          },
-          {} as GraphQLContext
         )
       ).rejects.toThrow(GraphQLError);
     });

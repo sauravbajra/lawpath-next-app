@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { elasticClient, INDICES } from './elasticsearch';
+import { elasticClient, INDICES } from '../db/elasticsearch';
 
 async function initializeIndices() {
   try {

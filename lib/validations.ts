@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { AUSTRALIAN_STATES } from './constants/australia';
 
 // Common email validation
 const emailSchema = z
   .string()
   .min(1, 'Email is required')
-  .email('Invalid email address')
-  .max(255, 'Email must be less than 255 characters');
+  .max(255, 'Email must be less than 255 characters')
+  .pipe(z.email('Invalid email address'));
 
 // Password validation (minimum 8 characters, at least 1 uppercase, 1 lowercase, 1 number)
 const passwordSchema = z
@@ -23,9 +24,6 @@ const nameSchema = z
   .trim()
   .max(50, 'Name must be less than 50 characters')
   .optional();
-
-// Australian states
-const australianStates = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'TAS', 'NT', 'ACT'] as const;
 
 // Australian postcode (4 digits)
 const postcodeSchema = z
@@ -60,7 +58,7 @@ export const registerSchema = z.object({
 export const verifyAddressSchema = z.object({
   postcode: postcodeSchema,
   suburb: suburbSchema,
-  state: z.enum(australianStates, {
+  state: z.enum(AUSTRALIAN_STATES, {
     message: 'Please select a valid Australian state',
   }),
 });

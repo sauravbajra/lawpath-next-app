@@ -1,8 +1,8 @@
 'use server';
 
 import { cookies } from 'next/headers';
-import { AuthUtils } from '@/lib/auth';
-import { elasticClient } from '@/lib/elasticsearch';
+import { AuthUtils } from '@/lib/services/auth';
+import { elasticClient } from '@/lib/db/elasticsearch';
 
 const INDEX_PREFIX = process.env.ELASTICSEARCH_INDEX_PREFIX || 'lawpath';
 
@@ -41,7 +41,6 @@ export interface LogsResponse {
 
 export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> {
   try {
-    // Verify authentication from cookie
     const cookieStore = await cookies();
     const token = cookieStore.get('auth-token')?.value;
 
@@ -54,12 +53,10 @@ export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> 
       return { logs: [], total: 0, error: 'Invalid token' };
     }
 
-    // Check if user is super admin
     if (decoded.role !== 'SUPER_ADMIN') {
       return { logs: [], total: 0, error: 'Forbidden: Super admin access required' };
     }
 
-    // Get parameters with defaults
     const {
       type = 'logs',
       size = 50,
@@ -69,17 +66,14 @@ export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> 
       correlationId = '',
     } = params;
 
-    // Build index name
     const index = `${INDEX_PREFIX}-${type}`;
 
-    // Build query
     const query: any = {
       bool: {
         must: [],
       },
     };
 
-    // Add trace ID filter if provided (exact match)
     if (traceId) {
       query.bool.must.push({
         term: {
@@ -88,7 +82,6 @@ export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> 
       });
     }
 
-    // Add correlation ID filter if provided (exact match)
     if (correlationId) {
       query.bool.must.push({
         term: {
@@ -97,7 +90,6 @@ export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> 
       });
     }
 
-    // Add search filter if provided (using wildcard for keyword fields)
     if (search) {
       query.bool.must.push({
         query_string: {
@@ -108,12 +100,10 @@ export async function fetchLogs(params: LogsParams = {}): Promise<LogsResponse> 
       });
     }
 
-    // If no search or filters, match all
     if (query.bool.must.length === 0) {
       query.bool.must.push({ match_all: {} });
     }
 
-    // Query Elasticsearch
     const result = await elasticClient.search({
       index,
       query,
