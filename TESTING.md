@@ -11,9 +11,9 @@ The testing setup includes:
 
 ## Test Statistics
 
-- **Total Test Suites**: 8
-- **Total Tests**: 132+
-- **Coverage Areas**: Rate limiting, auth utilities, validations, API services, GraphQL resolvers, and React components
+- **Total Test Suites**: 9
+- **Total Tests**: 147
+- **Coverage Areas**: Rate limiting, auth utilities, validations, API services, GraphQL resolvers, React components, and authentication context
 - **Coverage Target**: 70% across all metrics (branches, functions, lines, statements)
 
 ## Running Tests
@@ -111,25 +111,43 @@ Tests for `lib/services/australia-post.ts` covering:
 #### 5. GraphQL Resolvers (`lib/graphql/__tests__/resolvers.test.ts`)
 Tests for `lib/graphql/resolvers.ts` covering:
 - ✅ Query.me - authenticated user data retrieval
-- ✅ Query.searchPostcode - postcode search with authentication
+- ✅ Query.searchPostcode - postcode search with authentication and rate limiting
 - ✅ Query.verifyAddress - address verification with exact and partial matching
-- ✅ Mutation.register - user registration with validation
-- ✅ Mutation.login - user login with credential verification
 - ✅ Authentication checks on all protected resolvers
 - ✅ Input validation
 - ✅ Error handling
+- ✅ External API error handling
 
 **Key Test Cases**:
 - Unauthenticated requests are rejected
+- Authenticated user data is retrieved correctly
 - Valid addresses are verified (exact match, partial match)
 - Invalid addresses return appropriate messages
-- First user gets SUPER_ADMIN role
-- Duplicate email registration is rejected
-- Invalid credentials are rejected
+- Postcode/suburb mismatches are detected
+- API errors are handled gracefully
+- Input validation rejects invalid data
 
 ### Component Tests
 
-#### 6. Login Page (`app/login/__tests__/page.test.tsx`)
+#### 6. Authentication Context (`app/_contexts/__tests__/AuthContext.test.tsx`)
+Tests for `app/_contexts/AuthContext.tsx` covering:
+- ✅ Context provider error handling (useAuth outside provider)
+- ✅ User fetching on mount
+- ✅ Loading states
+- ✅ Super admin role detection
+- ✅ Logout functionality with redirect
+- ✅ User refresh capability
+- ✅ Error handling for failed user fetches
+
+**Key Test Cases**:
+- useAuth throws error when used outside AuthProvider
+- User data is fetched automatically on mount
+- isSuperAdmin is set correctly based on role
+- Logout clears user and redirects to login page
+- refreshUser updates user data
+- Loading states are managed correctly during operations
+
+#### 7. Login Page (`app/login/__tests__/page.test.tsx`)
 Tests for `app/login/page.tsx` covering:
 - ✅ Form rendering
 - ✅ Input field validation (email, password)
@@ -146,7 +164,7 @@ Tests for `app/login/page.tsx` covering:
 - Server errors are displayed to users
 - Loading text appears during submission
 
-#### 7. Register Page (`app/register/__tests__/page.test.tsx`)
+#### 8. Register Page (`app/register/__tests__/page.test.tsx`)
 Tests for `app/register/page.tsx` covering:
 - ✅ Form rendering with all fields
 - ✅ Password strength validation
@@ -163,7 +181,7 @@ Tests for `app/register/page.tsx` covering:
 - First name and last name are trimmed
 - Registration errors are displayed
 
-#### 8. Address Verification Page (`app/__tests__/page.test.tsx`)
+#### 9. Address Verification Page (`app/__tests__/page.test.tsx`)
 Tests for `app/page.tsx` covering:
 - ✅ Form rendering
 - ✅ Postcode validation (format and range)
@@ -203,7 +221,8 @@ Includes:
 
 ## Coverage Goals
 
-The current coverage thresholds are:
+### Target Thresholds
+The coverage thresholds configured in `jest.config.js` are:
 - **Branches**: 70%
 - **Functions**: 70%
 - **Lines**: 70%

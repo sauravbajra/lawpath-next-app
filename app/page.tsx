@@ -43,7 +43,7 @@ interface VerifyAddressData {
 }
 
 export default function Home() {
-  const { isSuperAdmin: isSuperAdminUser, logout: handleLogout } = useAuth();
+  const { isSuperAdmin: isSuperAdminUser, isLoading: authLoading, logout: handleLogout } = useAuth();
   const [showResults, setShowResults] = useState(false);
 
   const {
@@ -135,7 +135,7 @@ export default function Home() {
                 <CardDescription className="mt-1.5">Address Verification Service</CardDescription>
               </div>
               <div className="flex gap-3">
-                {isSuperAdminUser && (
+                {!authLoading && isSuperAdminUser && (
                   <Button asChild variant="outline">
                     <a href="/logs">View Logs</a>
                   </Button>

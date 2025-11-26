@@ -13,30 +13,48 @@ A secure Next.js application with Server Actions authentication, GraphQL API int
 - **PostgreSQL Database**: User data persistence with Prisma ORM
 - **TypeScript**: Full type safety across the application
 - **Centralized Configuration**: Type-safe configuration management via `lib/config.ts`
+- **Comprehensive Testing**: 147 tests covering unit, integration, and component testing
 - **Docker Compose**: Containerized PostgreSQL database
 
 ## Architecture
 
+### Project Structure
+
 ```
 lawpath-next-app/
 ├── app/                          # Next.js App Router
+│   ├── __tests__/               # Component tests
+│   │   └── page.test.tsx        # Address verification page tests
 │   ├── _contexts/               # App-wide React contexts
+│   │   ├── __tests__/
+│   │   │   └── AuthContext.test.tsx
 │   │   └── AuthContext.tsx
 │   ├── actions/
 │   │   └── auth.ts              # Server Actions for authentication
 │   ├── api/
 │   │   └── graphql/             # GraphQL Yoga endpoint
 │   ├── login/                   # Login page
+│   │   └── __tests__/
+│   │       └── page.test.tsx
 │   ├── register/                # Register page
+│   │   └── __tests__/
+│   │       └── page.test.tsx
 │   ├── logs/                    # Logs viewer page
 │   ├── globals.css              # Global styles
 │   ├── layout.tsx               # Root layout with proxy
 │   └── page.tsx                 # Address verification page
 ├── lib/
+│   ├── __tests__/               # Unit tests
+│   │   ├── auth.test.ts
+│   │   ├── australia-post.test.ts
+│   │   ├── rate-limiter.test.ts
+│   │   └── validations.test.ts
 │   ├── db/                      # Database clients
 │   │   ├── elasticsearch.ts
 │   │   └── prisma.ts
 │   ├── graphql/                 # GraphQL schema, resolvers, queries
+│   │   ├── __tests__/
+│   │   │   └── resolvers.test.ts
 │   │   ├── schema.ts
 │   │   ├── resolvers.ts
 │   │   └── queries.ts
@@ -53,8 +71,11 @@ lawpath-next-app/
 │   └── schema.prisma            # Database schema
 ├── proxy.ts                     # Next.js 16 proxy (auth, security headers, trace IDs)
 ├── docker-compose.yml           # PostgreSQL container
+├── jest.config.js               # Jest configuration
+├── jest.setup.js                # Test setup and mocks
 ├── .env                         # Environment variables (create from .env.example)
-└── CLAUDE.md                    # Development guidelines
+├── CLAUDE.md                    # Development guidelines
+└── TESTING.md                   # Testing documentation
 ```
 
 ## Tech Stack
@@ -66,6 +87,7 @@ lawpath-next-app/
 - **GraphQL**: GraphQL Yoga 5
 - **Authentication**: JWT + bcryptjs
 - **Logging**: Elasticsearch (hosted)
+- **Testing**: Jest + React Testing Library
 - **Styling**: Tailwind CSS
 
 ## Prerequisites
@@ -275,6 +297,12 @@ npm start
 # Run linter
 npm run lint
 
+# Testing commands
+npm test                     # Run all tests once
+npm run test:watch           # Run tests in watch mode
+npm run test:coverage        # Run tests with coverage report
+npm run test:ci              # Run tests in CI mode
+
 # Prisma commands
 npm run prisma:generate      # Generate Prisma client
 npm run prisma:migrate       # Run database migrations
@@ -283,6 +311,57 @@ npm run prisma:studio        # Open Prisma Studio GUI
 # Elasticsearch
 npm run elasticsearch:init   # Initialize Elasticsearch indices
 ```
+
+## Testing
+
+The application includes a comprehensive test suite with **9 test suites** and **147 tests** covering unit, integration, and component testing.
+
+### Test Coverage
+
+- **Unit Tests**: Authentication utilities, rate limiting, validations, Australia Post service
+- **Integration Tests**: GraphQL resolvers with mocked dependencies
+- **Component Tests**: React components, forms, authentication flow
+- **Context Tests**: Authentication context provider
+
+### Running Tests
+
+```bash
+# Run all tests once
+npm test
+
+# Run tests in watch mode (for development)
+npm run test:watch
+
+# Generate coverage report
+npm run test:coverage
+
+# Run tests in CI mode (for CI/CD pipelines)
+npm run test:ci
+```
+
+### Test Files
+
+All test files are colocated with the code they test in `__tests__/` directories:
+- `lib/__tests__/` - Unit tests for utilities and services
+- `lib/graphql/__tests__/` - Integration tests for GraphQL resolvers
+- `app/__tests__/` - Component tests for pages
+- `app/_contexts/__tests__/` - Context provider tests
+- `app/login/__tests__/` - Login page tests
+- `app/register/__tests__/` - Registration page tests
+
+### Coverage Goals
+
+The test suite targets **70% coverage** across all metrics (branches, functions, lines, statements). Current coverage is tracked in the coverage report.
+
+### Documentation
+
+For detailed testing documentation, including:
+- Writing new tests
+- Testing patterns and best practices
+- Mocking strategies
+- Troubleshooting test failures
+
+See **[TESTING.md](./TESTING.md)** for the complete testing guide.
 
 ## Security Features
 
@@ -363,10 +442,11 @@ Before deploying to production:
 20. Verify Elasticsearch cluster is production-ready
 
 ### Testing & Validation
-21. Run `npm run test:ci` to ensure all tests pass
-22. Test authentication flow end-to-end
-23. Verify CSP doesn't block legitimate resources
-24. Load test rate limiting thresholds
+21. ✅ Run `npm run test:ci` to ensure all 147 tests pass
+22. ✅ Verify test coverage meets 70% threshold (or adjust as needed)
+23. Test authentication flow end-to-end
+24. Verify CSP doesn't block legitimate resources
+25. Load test rate limiting thresholds
 
 ## Troubleshooting
 
@@ -395,4 +475,21 @@ npm run prisma:studio
 - Verify API key is correct
 - Check network connectivity to Elasticsearch cluster
 - Ensure indices are created: `npm run elasticsearch:init`
+
+### Test Failures
+```bash
+# Clear Jest cache
+npx jest --clearCache
+
+# Run tests with verbose output
+npm test -- --verbose
+
+# Run a specific test file
+npm test -- path/to/test-file.test.ts
+
+# Debug a failing test
+npm test -- --no-coverage --runInBand path/to/test-file.test.ts
+```
+
+For detailed troubleshooting, see [TESTING.md](./TESTING.md).
 
